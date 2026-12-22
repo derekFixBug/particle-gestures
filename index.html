@@ -96,6 +96,17 @@
     #brand,#topRight{top:8px}
     #toast{bottom:56px}
   }
+  #camGuide{position:fixed;top:80px;right:3vw;width:min(285px,calc(100vw - 24px));z-index:3;padding:14px 16px;border-radius:14px;background:#171323ed;line-height:1.55}
+  #camGuide[hidden]{display:none}
+  #camGuide h2{font-size:14px;font-weight:600;color:#ffe2ef}
+  #camGuide p{font-size:12px;color:#d3cddd;margin:5px 0 10px}
+  #camGuide .actions{display:flex;gap:8px;align-items:center}
+  #camGuide button{padding:6px 10px;border-radius:8px;font-size:12px}
+  #camAction{background:#f7c1dc;color:#251220}
+  #camAction:disabled{opacity:.65}
+  #camSkip{color:#ddd5e6}
+  @media(max-width:680px){#camGuide{top:60px;right:12px}}
+  @media(max-height:520px){#camGuide{top:52px}}
   @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -113,7 +124,7 @@
 </div>
 <div id="status"><span id="statusText">正在加载星系…</span></div>
 <div id="topRight">
-  <button class="iconBtn glass" id="btnCam" title="开关摄像头手势识别">
+  <button class="iconBtn glass" id="btnCam" aria-pressed="false" aria-describedby="camHint" title="开关摄像头手势识别">
     <svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5z"/><path d="M15 10l5-3v10l-5-3"/></svg>
     <span>开启手势</span>
   </button>
@@ -123,6 +134,11 @@
   </button>
 </div>
 
+<aside id="camGuide" class="glass" aria-labelledby="camTitle">
+  <h2 id="camTitle">用手指转动星系</h2>
+  <p id="camHint" aria-live="polite">允许摄像头后，只伸食指，左右移动旋转、上下移动俯仰。收起食指就能换个位置继续转。画面只在本机处理。</p>
+  <div class="actions"><button type="button" id="camAction">开启摄像头</button><button type="button" id="camSkip">先用拖动</button></div>
+</aside>
 <div hidden id="panel" class="glass">
   <div class="row">
     <label for="color">粒子颜色</label>
@@ -145,7 +161,7 @@
   </div>
   <div id="help">
     <b>张合手掌</b> — 控制粒子扩散 / 聚合<br>
-    <b>单指左右摇摆</b> — 旋转模型<br>
+    <b>只伸食指</b> — 左右旋转 · 上下俯仰；收起后可重新起手<br>
     <b>单指前后推拉</b> — 拉近 / 拉远<br>
     <b>鼠标</b> — 拖拽旋转 · 滚轮缩放<br>
     <b>数字键 1–7</b> — 切换模型
@@ -550,7 +566,7 @@ function setModel(name, instant = false) {
   const t0 = performance.now();
   const m = fn(particleN);
   frameModel(m, Math.min(2, camera.aspect * 1.56));
-  if (!instant) Object.assign(tgt, {rotX:0, rotY:0, scale:1});
+  if (!instant) resetView();
   if (currentModel && !instant) {
     const k = uniforms.uMorph.value;
     for (let i = 0; i < particleN * 3; i++) { posA[i] = posA[i] + (posB[i] - posA[i]) * k + rand[i] * k * (1-k) * 1.4; colA[i] = colA[i] + (colB[i] - colA[i]) * k; }
@@ -572,8 +588,8 @@ function setModel(name, instant = false) {
 /* ---------- 交互状态 ---------- */
 const tgt = { spread: 0, scale: 1, rotX: 0, rotY: 0 };
 const cur = { spread: 0, scale: 1 };
-let handSeenAt = 0;
-const g = { mode: 'none', pending: 'none', pendingN: 0, lastX: 0, lastY: 0, refSize: 0, refScale: 1, size: 0, baseYaw: 0, basePitch: 0, originX: 0, originY: 0 };
+let handSeenAt = -Infinity;
+const g = { mode: 'none', pending: 'none', pendingN: 0, size: 0, drag: null };
 let smooth = null;
 const SENS = { value: 7 }; // 手势灵敏度 1-10
 const smoothK = () => Math.min(1, 0.2 + 0.08 * SENS.value);
@@ -596,32 +612,34 @@ function handleHand(lm) {
   const ext = (m, p, t) => {
     const ax = L[p].x - L[m].x, ay = L[p].y - L[m].y, bx = L[t].x - L[p].x, by = L[t].y - L[p].y;
     const dot = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) + 1e-9);
-    return dot > 0.6 && d(t, 0) > d(m, 0) * 1.7;
+    return dot > 0.6 && d(t, 0) > d(m, 0) * (m === 5 ? 1.45 : 1.7);
   };
   const idx = ext(5, 6, 8), mid = ext(9, 10, 12), ring = ext(13, 14, 16), pk = ext(17, 18, 20);
   const ratio = d(4, 8) / g.size; // 拇指-食指张合比例：握拳≈0.3，张开≈2.0
   // 3) 手势判定 + 迟滞：需连续 N 帧一致才切换，避免边界抖动
   let want = (idx && !mid && !ring && !pk) ? 'point' : (!idx && !mid && !ring && !pk && ratio < 0.8) ? 'fist' : 'palm';
-  if (g.mode === 'point' && idx && !mid && !ring) want = 'point'; // 单指模式下容忍无名指/小指误判
-  if (want !== g.pending) { g.pending = want; g.pendingN = 0; }
-  else if (++g.pendingN >= holdFrames() && g.mode !== want) {
-    g.mode = want;
-    const mx0 = 1 - L[8].x, my0 = L[8].y;
-    // 进入单指模式：以当前姿态为原点，之后旋转目标由指尖位置绝对映射（不依赖检测帧率）
-    g.baseYaw = tgt.rotY; g.basePitch = tgt.rotX; g.originX = mx0; g.originY = my0;
-    g.refSize = g.size; g.refScale = tgt.scale;
-  }
-  const mx = 1 - L[8].x, my = L[8].y;
-  if (g.mode === 'point') {
-    const rot = (1.2 + 0.22 * SENS.value);
-    // 手指快到画面边缘时重新锚定，可连续旋转一整圈
-    if (Math.abs(mx - g.originX) > 0.42) { g.baseYaw = tgt.rotY; g.originX = mx; }
-    if (Math.abs(my - g.originY) > 0.38) { g.basePitch = tgt.rotX; g.originY = my; }
-    tgt.rotY = g.baseYaw + (mx - g.originX) * rot * 2.2;
-    tgt.rotX = clamp(g.basePitch + (my - g.originY) * rot * 1.3, -1.2, 1.2);
-    tgt.scale = clamp(g.refScale * Math.pow(g.refSize / Math.max(g.size, 0.01), 1.6), 0.5, 2.2);
-    setStatus('单指 · 摇摆旋转 / 推拉缩放 ' + tgt.scale.toFixed(2) + '×', true);
-  } else {
+  if (g.mode === 'point' && idx && !mid && !ring) want = 'point'; // 容忍小指短暂误判
+  if (want !== g.pending) { g.pending = want; g.pendingN = 1; }
+  else g.pendingN++;
+  if (g.pendingN >= holdFrames()) g.mode = want;
+  // 松手立即解除锚点，重入先定原点，避免换手位时模型跳动。
+  if (want !== 'point' || dragging) g.drag = null;
+  if (g.mode === 'point' && want === 'point' && !dragging) {
+    const x = 1 - L[8].x, y = L[8].y; // 与自拍预览同向
+    if (!g.drag) g.drag = {x, y, size: g.size, scale: tgt.scale};
+    const a = g.drag, gain = 3.8 + 0.47 * SENS.value;
+    // 滑动死区：小抖动不动，慢移的位移可积累；不在画面边缘重置角度。
+    const dragDelta = d => Math.sign(d) * Math.max(0, Math.abs(d) - 0.009);
+    const dx = dragDelta(x - a.x), dy = dragDelta(y - a.y);
+    a.x += dx; a.y += dy;
+    tgt.rotY += dx * gain;
+    tgt.rotX = clamp(tgt.rotX + dy * gain * 0.68, -1.2, 1.2);
+    // 留出深度死区，横移时不会因微小的掌长估计变化而缩放。
+    const depth = Math.log(g.size / a.size);
+    const zoom = Math.sign(depth) * Math.max(0, Math.abs(depth) - 0.09);
+    tgt.scale = clamp(a.scale * Math.exp(zoom * 1.4), 0.5, 2.2);
+    setStatus('食指控制中 · 左右旋转 / 上下俯仰 · 收指换位', true);
+  } else if (g.mode !== 'point' && g.mode !== 'none') {
     let s = clamp((ratio - 0.3) / 1.5, 0, 1);
     if (g.mode === 'fist') s = 0;
     tgt.spread = s;
@@ -660,6 +678,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const hint = matchMedia('(pointer:coarse)').matches ? '拖动旋转　·　双击复位' : '拖拽旋转　·　滚轮缩放　·　双击复位';
 function toggleSettings(open) {
   $('#panel').hidden = !open;
+  if (open) $('#camGuide').hidden = true;
   $('#tune').setAttribute('aria-expanded', String(open));
 }
 $('#tune').onclick = () => toggleSettings($('#panel').hidden);
@@ -667,7 +686,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#panel').hidden) { toggleSettings(false); $('#tune').focus(); }
 });
 canvas.addEventListener('pointerdown', () => toggleSettings(false));
-function resetView() { Object.assign(tgt, {rotX:0, rotY:0, scale:1}); }
+function resetView() { g.drag = null; Object.assign(tgt, {rotX:0, rotY:0, scale:1}); }
 canvas.addEventListener('dblclick', resetView);
 let lastTap = 0;
 canvas.addEventListener('pointerup', e => {
@@ -745,7 +764,7 @@ const video = $('#cam'), pv = $('#preview'), pvCtx = pv.getContext('2d');
 const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 const TV_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL_URLS = [
-  'https://cdn.jsdelivr.net/gh/derekFixBug/particle-gestures@main/models/hand_landmarker.task',
+  './models/hand_landmarker.task',
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
 ];
 let landmarker = null, legacyHands = null, engine = null; // engine: 'tasks' | 'legacy'
@@ -793,65 +812,91 @@ async function createLandmarker(delegates = ['GPU', 'CPU']) {
   throw new Error('HandLandmarker init failed');
 }
 
+let camSession = 0, starting = false, initPromise = null, detectFrame = 0;
+const guide = $('#camGuide'), action = $('#camAction'), camButton = $('#btnCam');
+function showGuide(title, detail, buttonLabel, busy = false) {
+  toggleSettings(false);
+  $('#camTitle').textContent = title; $('#camHint').textContent = detail;
+  action.textContent = buttonLabel; action.disabled = busy; guide.hidden = false;
+}
+function resetHand() {
+  g.mode = g.pending = 'none'; g.pendingN = 0; g.drag = null; g.size = 0; smooth = null; handSeenAt = -Infinity;
+}
+function releasePoint() {
+  // 若检测结果中断，下一帧用新坐标起手，不桥接两个不同位置。
+  g.drag = null; smooth = null; g.size = 0;
+}
 async function startCam() {
-  if (!navigator.mediaDevices?.getUserMedia) { toast('当前浏览器不支持摄像头访问，可用鼠标拖拽 / 滚轮操作'); return; }
-  setStatus('正在请求摄像头权限…', false);
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
-  } catch (e) {
-    setStatus('摄像头不可用 · 鼠标模式', false);
-    toast('无法访问摄像头：' + (e.name === 'NotAllowedError' ? '权限被拒绝' : e.message) + '。可用鼠标拖拽旋转、滚轮缩放。', 5000);
+  if (starting || camOn) return;
+  if (!isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    showGuide('此页面无法使用摄像头', !isSecureContext ? '请用 HTTPS 或 localhost 打开页面。现在也可以直接拖动画面旋转。' : '当前浏览器不支持摄像头访问，可换用支持摄像头的浏览器，或直接拖动。', '重新检查');
     return;
   }
-  video.srcObject = stream;
-  await video.play();
-  camOn = true;
-  $('#btnCam span').textContent = camOn ? '关闭手势' : '开启手势';
-  $('#btnCam').classList.add('on');
-  $('#previewWrap').classList.add('show');
-  setStatus('正在加载手势模型…', true);
+  starting = true; camButton.querySelector('span').textContent = '取消开启';
+  const session = ++camSession;
+  showGuide('允许使用摄像头', '请在浏览器的权限提示中选择「允许」。仅使用摄像头，不使用麦克风；也可以跳过，直接拖动。', '等待授权…', true);
+  setStatus('等待摄像头权限…', false);
+  let stage = 'permission';
   try {
-    await createLandmarker();
-    engine = 'tasks';
-    toast(`手势识别已启动（${perf.delegate} 加速）：张开手掌控制扩散，单指摇摆旋转，单指推拉缩放`);
+    const acquired = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+    if (session !== camSession) { acquired.getTracks().forEach(t => t.stop()); return; }
+    stream = acquired;
+    stage = 'video';
+    video.srcObject = stream; await video.play();
+    if (session !== camSession) return;
+    stage = 'model';
+    showGuide('正在准备手势识别', '模型就绪后，只伸出食指，在镜头前左右移动。', '正在加载…', true);
+    setStatus('正在加载手势模型…', false);
+    if (!initPromise) initPromise = prepareEngine().catch(e => { initPromise = null; throw e; });
+    const ready = await initPromise;
+    if (session !== camSession) return;
+    engine = ready; camOn = true;
+    camButton.querySelector('span').textContent = '关闭手势';
+    camButton.setAttribute('aria-pressed', 'true'); camButton.classList.add('on');
+    $('#previewWrap').classList.add('show');
+    guide.hidden = true;
+    setStatus('只伸食指 · 左右旋转 / 上下俯仰', true);
+    toast('只伸食指，左右移动旋转、上下移动俯仰。收起食指，换个位置再继续。', 5200);
+    const track = stream.getVideoTracks()[0];
+    track?.addEventListener('ended', () => { if (session === camSession) { stopCam(); showGuide('摄像头连接已断开', '重新连接摄像头后可重试，也可以继续拖动。', '重试'); } }, {once:true});
+    detectFrame = requestAnimationFrame(detectLoop);
   } catch (e) {
+    if (session !== camSession) return;
+    stopCam();
+    if (stage === 'model') showGuide('手势模型未加载', '请检查网络后重试。粒子仍可用鼠标或触屏拖动。', '重新加载');
+    else if (e.name === 'NotAllowedError' || e.name === 'SecurityError') showGuide('未获得摄像头权限', '在浏览器的本站权限设置中允许摄像头，然后重试。如果仍不弹窗，可检查系统摄像头权限。', '重试授权');
+    else if (e.name === 'NotFoundError') showGuide('未找到摄像头', '连接摄像头后可重试。不接摄像头也能拖动模型。', '重新检测');
+    else showGuide('摄像头暂时不可用', '请检查设备连接，关闭可能占用摄像头的应用后重试。也可以直接拖动。', '重试');
+  } finally { if (session === camSession) starting = false; }
+}
+async function prepareEngine() {
+  try { await createLandmarker(); return 'tasks'; }
+  catch (e) {
     console.warn('[hand] tasks-vision unavailable, fallback to legacy', e);
-    try {
-      if (!legacyHands) {
-        await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js');
-        legacyHands = new Hands({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
-        legacyHands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.45, minTrackingConfidence: 0.4 });
-        legacyHands.onResults((res) => {
-          const lm = res.multiHandLandmarks && res.multiHandLandmarks[0];
-          drawPreview(lm);
-          if (lm) handleHand(lm);
-        });
-      }
-      engine = 'legacy'; perf.delegate = 'CPU';
-      toast('已回退到 CPU 手势识别，性能可能略低');
-    } catch (e2) {
-      engine = null; stopCam();
-      toast('手势模型加载失败（请检查网络）：' + e2.message, 6000);
-      return;
-    }
+    await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js');
+    legacyHands = new Hands({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
+    legacyHands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.45, minTrackingConfidence: 0.4 });
+    legacyHands.onResults((res) => {
+      if (!camOn || engine !== 'legacy') return;
+      const lm = res.multiHandLandmarks?.[0]; drawPreview(lm);
+      if (lm) handleHand(lm); else releasePoint();
+    });
+    await legacyHands.initialize();
+    perf.delegate = 'CPU'; return 'legacy';
   }
-  setStatus('摄像头已开启 · 请将手掌置于镜头前', true);
-  requestAnimationFrame(detectLoop);
 }
 function stopCam() {
-  camOn = false; engine = null;
-  stream?.getTracks().forEach(t => t.stop());
-  stream = null;
-  video.srcObject = null;
-  $('#btnCam span').textContent = camOn ? '关闭手势' : '开启手势';
-  $('#btnCam').classList.remove('on');
-  $('#previewWrap').classList.remove('show');
-  setStatus(hint, false);
+  camSession++; starting = false; camOn = false; engine = null; lastVideoTime = -1;
+  cancelAnimationFrame(detectFrame); resetHand(); guide.hidden = true;
+  stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null;
+  camButton.querySelector('span').textContent = '开启手势';
+  camButton.setAttribute('aria-pressed','false'); camButton.classList.remove('on');
+  $('#previewWrap').classList.remove('show'); setStatus(hint, false);
 }
 let perfFrames = 0, perfT0 = 0;
 function detectLoop() {
   if (!camOn) return;
-  requestAnimationFrame(detectLoop);
+  detectFrame = requestAnimationFrame(detectLoop);
   if (engine === 'legacy') {
     if (!legacyBusy && video.readyState >= 2) {
       legacyBusy = true;
@@ -885,18 +930,14 @@ function detectLoop() {
     }
     const lm = res.landmarks && res.landmarks[0];
     drawPreview(lm);
-    if (lm) handleHand(lm);
+    if (lm) handleHand(lm); else releasePoint();
   }
   if ((perfFrames++) % 30 === 0) updatePerfLabel();
 }
-$('#btnCam').onclick = async () => {
-  if (camOn) return stopCam();
-  const button = $('#btnCam');
-  button.disabled = true;
-  try { await startCam(); }
-  catch { stopCam(); toast('无法开启摄像头，仍可拖动粒子'); }
-  finally { button.disabled = false; }
-};
+camButton.onclick = () => (camOn || starting ? stopCam() : startCam());
+action.onclick = startCam;
+$('#camSkip').onclick = () => { if (starting) stopCam(); guide.hidden = true; camButton.focus(); };
+addEventListener('pagehide', stopCam);
 
 /* ---------- 尺寸 ---------- */
 function resize() {
@@ -938,7 +979,7 @@ function animate() {
 
   const handPresent = performance.now() - handSeenAt < 1000;
   if (!handPresent) {
-    if (g.mode !== 'none') { g.mode = 'none'; g.pending = 'none'; g.pendingN = 0; smooth = null; g.size = 0; if (camOn) setStatus('等待手势 · 请将手掌置于镜头前', false); }
+    if (g.mode !== 'none') { resetHand(); if (camOn) setStatus('等待手势 · 只伸食指，左右移动旋转', false); }
     if (!dragging && !reduced.matches && currentModel === 'earth') tgt.rotY += dt * 0.13;
     tgt.spread += (0 - tgt.spread) * Math.min(1, dt * 0.8);
   }
