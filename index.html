@@ -249,36 +249,46 @@ const PARTICLE_MODELS = (() => {
       }
       const t = TAU*(lo+(length-arc[lo])/(arc[hi]-arc[lo]))/512;
       const [x,y] = curve(t);
-      const depth = r()*2-1;
-      const radius = Math.sqrt(1-depth*depth) * (.97+.06*r());
-      const vein = Math.sin(32*depth+4*Math.sin(t*3));
-      const c = mix([1,.035,.19],[1,.54,.76],clamp(.35+y*.024+.16*vein,0,1));
-      add(b,x*radius,y*radius,depth*8,c,.58+.38*r()+.2*vein);
+      const edge = i < N*.16, satin = i < N*.24 && !edge;
+      const depth = edge ? (r()+r()-1)*.17 : (r()*2-1)*.96;
+      const radius = edge ? .985+.032*r() :
+        Math.sqrt(1-depth*depth) * (satin ? .87+.12*r() : .965+.06*r());
+      const grain = .5+.5*Math.sin(24*depth - 4.3*Math.cos(t*3.1));
+      const flare = clamp(.30 + y*.024 - x*.009 + grain*.24, 0, 1);
+      const c = edge ? mix([1,.28,.46],[1,.78,.79],.40*flare+.42*r()) :
+        mix([.62,.027,.13],[1,.40,.63],flare);
+      add(b,x*radius,y*radius,depth*8,c,edge?.54+.30*r():.53+.30*r()+.13*grain);
     }
     return done(b);
   }
 
   /* ---------- 通用花朵：多层花瓣 + 花心 + 雄蕊 + 花茎 ---------- */
   function flower(N, o) {
-    const r = rng(o.seed), b = alloc(N);
+    const r = rng(o.seed), b = alloc(N), layer = new Float32Array(N);
+    const leafN = Math.floor(N*(o.leaves || 0));
     const area = o.layers.reduce((s, L) => s + L.n * L.len * L.width, 0);
     const stemN = o.stem ? Math.floor(N * (o.stem.frac ?? 0.05)) : 0;
     const centerN = Math.floor(N * o.center);
     const stamN = o.stamens ? Math.floor(N * o.stamens.count) : 0;
-    const petalN = N - stemN - centerN - stamN;
-    for (const L of o.layers) {
+    const petalN = N - stemN - centerN - stamN - leafN;
+    for (const [level,L] of o.layers.entries()) {
       const cnt = Math.floor(petalN * L.n * L.len * L.width / area);
       for (let c = 0; c < L.n; c++) {
-        const ang = TAU * c / L.n + (r() - 0.5) * 0.18;
+        const ang = TAU*c/L.n + level*.196 + (r()-.5)*.12;
         const ca = Math.cos(ang), sa = Math.sin(ang), ct = Math.cos(L.tilt), st = Math.sin(L.tilt);
         for (let k = 0, n = Math.floor(cnt / L.n); k < n; k++) {
           let u; do { u = r(); } while (r() > Math.sin(Math.PI * Math.pow(u, 0.9)));
           const v = r() * 2 - 1, w = Math.sin(Math.PI * Math.pow(u, 0.9));
-          const px = v * L.width * w, pz = (L.r0 ?? 0.1) + u * L.len, py = v * v * L.cup * w + L.bend * u * u;
-          const y1 = pz * st + py * ct, z1 = pz * ct - py * st;
-          const j = 0.012;
-          const col = mix(L.c1, L.c2, clamp(u * 0.8 + r() * 0.3, 0, 1));
-          add(b, px * ca + z1 * sa + (r() - 0.5) * j, y1 + (r() - 0.5) * j, -px * sa + z1 * ca + (r() - 0.5) * j, col, 0.8 + 0.2 * r());
+          const rim = clamp((Math.abs(v)-.70)/.30,0,1), silk = Math.cos(v*19 + u*31 + c*.35)*.075;
+          const curl = u*u*(level%2 ? -.06 : .075);
+          const px = v*L.width*w + curl, pz = (L.r0 ?? .10) + u*L.len;
+          const py = v*v*L.cup*w + L.bend*u*u + rim*rim*w*.075;
+          const y1 = pz*st+py*ct, z1 = pz*ct-py*st;
+          const j = .010;
+          let col = mix(L.c1,L.c2,clamp(.11+u*.67+r()*.17+silk,0,1));
+          col = mix(col, o.night ? [.89,.90,1] : [1,.43,.52], rim*(o.night?.39:.54));
+          if(o.night) layer[b.i] = 40;
+          add(b, px*ca+z1*sa+(r()-.5)*j, y1+(r()-.5)*j, -px*sa+z1*ca+(r()-.5)*j, col, .67 + .20*r() + .13*rim);
         }
       }
     }
@@ -303,14 +313,23 @@ const PARTICLE_MODELS = (() => {
       const cx = o.stem.bow * Math.sin(t * 1.6), cy = -0.1 - o.stem.len * t, cz = o.stem.lean * t * t;
       add(b, cx + Math.cos(th) * rad, cy + (r() - 0.5) * 0.01, cz + Math.sin(th) * rad, mix([0.2, 0.5, 0.25], [0.35, 0.7, 0.35], r()), 0.6 + 0.4 * r());
     }
-    let out = done(b);
+    for (let k=0;k<leafN;k++) {
+      const right = k%2===0, u=r(), v=r()*2-1, span=Math.sin(Math.PI*u);
+      const sg = right ? 1 : -1, baseY = right ? -.70 : -.95;
+      const x = sg*((o.night?.48:.54)*u+.045) + v*span*.025;
+      const y = baseY + u*(o.night?.12:.30)+v*span*(o.night?.065:.135);
+      const z = .13 + u*.23 - v*v*span*.085;
+      const c = mix([.075,.33,.25], [.30,.68,.42], .26+.52*(1-Math.abs(v)));
+      add(b,x,y,z,c,.59+.24*r()+.18*(Math.abs(v)<.08));
+    }
+    let out = {...done(b), layer};
     if (o.transform) out = o.transform(out);
     return out;
   }
 
   function rose(N) {
     return flower(N, {
-      seed: 3, center: 0.04, centerColor: [0.95, 0.7, 0.25],
+      seed: 3, center: .034, leaves: .068, centerColor: [.96, .69, .30],
       stem: { frac: 0.05, bow: 0.12, len: 1.25, lean: 0.15 },
       layers: [
         { n: 8, tilt: 0.15, len: 1.15, width: 0.55, cup: 0.50, bend: 0.30, r0: 0.14, c1: [0.98, 0.42, 0.52], c2: [0.65, 0.03, 0.14] },
@@ -320,7 +339,7 @@ const PARTICLE_MODELS = (() => {
         { n: 4, tilt: 1.45, len: 0.38, width: 0.22, cup: 0.20, bend: 0.03, r0: 0.05, c1: [1.00, 0.72, 0.72], c2: [1.00, 0.45, 0.55] }
       ],
       transform: (o) => {
-        const a = 0.55, ca = Math.cos(a), sa = Math.sin(a);
+        const a = .77, ca = Math.cos(a), sa = Math.sin(a);
         for (let i = 0; i < o.pos.length; i += 3) {
           const y = o.pos[i + 1], z = o.pos[i + 2];
           o.pos[i + 1] = y * ca - z * sa + 0.55; o.pos[i + 2] = y * sa + z * ca;
@@ -332,13 +351,13 @@ const PARTICLE_MODELS = (() => {
 
   function epiphyllum(N) {
     return flower(N, {
-      seed: 19, center: 0.02, centerColor: [0.98, 0.95, 0.7],
-      stamens: { count: 0.07, rays: 48, len: 0.55, elev: 0.45, color: [1.0, 0.93, 0.55] },
+      seed: 19, night: true, center: .022, leaves: .04, centerColor: [.98, .95, .72],
+      stamens: { count: 0.07, rays: 48, len: 0.55, elev: 0.45, color: [1.0, .78, .36] },
       stem: { frac: 0.05, bow: 0.05, len: 1.1, lean: 0.6 },
       layers: [
-        { n: 18, tilt: 0.22, len: 1.30, width: 0.15, cup: 0.12, bend: 0.12, c1: [0.96, 0.97, 1.0], c2: [0.80, 0.88, 0.96] },
-        { n: 14, tilt: 0.55, len: 1.08, width: 0.17, cup: 0.15, bend: 0.10, c1: [1.0, 1.0, 0.98], c2: [0.90, 0.94, 0.88] },
-        { n: 10, tilt: 0.92, len: 0.82, width: 0.19, cup: 0.18, bend: 0.08, c1: [1.0, 0.99, 0.9], c2: [0.98, 0.96, 0.78] }
+        { n: 16, tilt:.17, len:1.45, width:.112, cup:.17, bend:.16, c1:[.87,.92,1], c2:[.57,.67,.89] },
+        { n: 13, tilt:.49, len:1.11, width:.164, cup:.23, bend:.13, c1:[.98,.97,1], c2:[.78,.82,.95] },
+        { n: 10, tilt:.86, len:.79, width:.197, cup:.24, bend:.08, c1:[1,.98,.88], c2:[.92,.94,1] }
       ],
       transform: (o) => {
         const a = 0.62, ca = Math.cos(a), sa = Math.sin(a);
@@ -353,32 +372,35 @@ const PARTICLE_MODELS = (() => {
 
   /* ---------- 土星：条纹球体 + 卡西尼缝光环 ---------- */
   function saturn(N) {
-    const r = rng(11), b = alloc(N);
-    const tilt = 0.34, ct = Math.cos(tilt), st = Math.sin(tilt), ax = 0.33, cx = Math.cos(ax), sx = Math.sin(ax);
-    const rot = (x, y, z) => {
-      const Y = y * cx - z * sx;
-      return [x * ct - Y * st, x * st + Y * ct, y * sx + z * cx];
+    const r=rng(11), b=alloc(N), layer=new Float32Array(N);
+    const tilt=.33, ct=Math.cos(tilt), st=Math.sin(tilt), ax=.40, cx=Math.cos(ax), sx=Math.sin(ax);
+    const rot=(x,y,z)=>{
+      const Y=y*cx-z*sx;
+      return [x*ct-Y*st, x*st+Y*ct, y*sx+z*cx];
     };
-    const sphN = Math.floor(N * 0.72), ringN = Math.floor(N * 0.26);
-    const band = (lat) => 0.5 + 0.5 * Math.sin(lat * 9 + Math.sin(lat * 21) * 0.8 + Math.sin(lat * 3.1) * 1.2);
-    for (let k = 0; k < sphN; k++) {
-      const y = r() * 2 - 1, th = r() * TAU, s = Math.sqrt(1 - y * y), rad = 0.985 + r() * 0.015;
-      const x = s * Math.cos(th) * rad, z = s * Math.sin(th) * rad, yy = y * rad;
-      let c = mix([0.95, 0.84, 0.60], [0.70, 0.54, 0.34], band(y));
-      if (Math.abs(y) > 0.88) c = mix(c, [0.55, 0.62, 0.72], 0.5);
-      const p = rot(x, yy, z);
-      add(b, p[0], p[1], p[2], c, 0.75 + 0.25 * r());
+    const split = Math.floor(N*.64);
+    while (b.i<split) {
+      const y=2*r()-1,t=TAU*r(),rr=Math.sqrt(1-y*y),rad=.985+.023*r();
+      const broad=.5+.5*Math.sin(y*15+.52*Math.sin(y*36)+.31*Math.cos(t*2+y*8));
+      const fine=.5+.5*Math.sin(y*57+.67*Math.sin(t*2.2));
+      let c=mix([.63,.41,.23],[1,.91,.68],.13+.76*broad+.09*fine);
+      c=mix(c,[.66,.69,.78],clamp((Math.abs(y)-.70)*1.9,0,.50));
+      const q=rot(rr*Math.cos(t)*rad,y*rad,rr*Math.sin(t)*rad);
+      layer[b.i]=10;
+      add(b,...q,c,.81+.32*r());
     }
-    const w = (q) => q < 1.42 ? 0.35 : q < 1.92 ? 1.0 : q < 2.02 ? 0.12 : 0.8 - (q - 2.02) * 0.6;
-    for (let k = 0; k < ringN; k++) {
-      let q; do { q = 1.22 + r() * 1.12; } while (r() > w(q));
-      const th = r() * TAU, y = (r() - 0.5) * 0.018;
-      const n = 0.5 + 0.5 * Math.sin(q * 47 + Math.sin(q * 13) * 2);
-      const c = mix([0.92, 0.86, 0.72], [0.58, 0.55, 0.52], n * 0.8);
-      const p = rot(Math.cos(th) * q, y, Math.sin(th) * q);
-      add(b, p[0], p[1], p[2], c, 0.6 + 0.5 * n);
+    while (b.i<N) {
+      const q=1.22+1.20*r();
+      // Saturn's Cassini division is a real gap, not a line painted over dust.
+      if(q>1.92&&q<2.04) continue;
+      const fade = q<1.37?.42: q<1.92? .99 : .70 - (q-2.04)*.95;
+      if(r()>fade) continue;
+      const t=r()*TAU, f=.5+.5*Math.sin(q*58+1.54*Math.cos(q*16));
+      const c=q<1.92?mix([.67,.58,.46],[.96,.83,.57],f):mix([.48,.55,.66],[.87,.84,.74],f);
+      layer[b.i]=q<1.92?11:12;
+      add(b,...rot(q*Math.cos(t),(r()-.5)*(.016+.022*(q>2)),q*Math.sin(t)),c,.71+.31*f);
     }
-    return done(b);
+    return {...done(b),layer};
   }
 
   /* ---------- 引力环：白金球壳、中心亮核、冰蓝星尘盘 ---------- */
@@ -427,76 +449,110 @@ const PARTICLE_MODELS = (() => {
 
   /* ---------- 烟花：多组绽放 + 上升轨迹 ---------- */
   function fireworks(N) {
-    const r = rng(5), b = alloc(N);
-    const B = [
-      { c: [0.0, 0.75, 0.0], R: 1.15, h: 0.02 }, { c: [-1.55, 0.05, -0.3], R: 0.9, h: 0.55 },
-      { c: [1.6, 0.25, 0.2], R: 0.95, h: 0.12 }, { c: [-0.75, 1.6, 0.3], R: 0.75, h: 0.80 },
-      { c: [0.85, -0.55, -0.5], R: 0.8, h: 0.35 }, { c: [-0.35, -0.95, 0.6], R: 0.6, h: 0.95 }
-    ];
-    B.forEach(x => { x.rays = []; for (let i = 0; i < 38; i++) { const y = r() * 2 - 1, t = r() * TAU, s = Math.sqrt(1 - y * y); x.rays.push([s * Math.cos(t), y, s * Math.sin(t)]); } });
-    const trailN = Math.floor(N * 0.12);
-    for (let k = 0; k < trailN; k++) {
-      const x = B[k % B.length], t = r();
-      add(b, x.c[0] * (0.85 + t * 0.15) + (r() - 0.5) * 0.03, -1.95 + (x.c[1] + 1.95) * t, x.c[2] * t + (r() - 0.5) * 0.03, [1.0, 0.78, 0.4], 0.25 + 0.5 * t);
+    const r=rng(59), b=alloc(N), layer=new Float32Array(N);
+    const bursts=[
+      [-1.08,.64,.16,1.11,.079,48], [.98,.34,-.19,1.03,.565,42],
+      [.18,1.20,-.31,.78,.93,34], [-1.62,-.36,-.42,.64,.80,31],
+      [1.71,-.49,.19,.73,.12,34], [-.02,-.34,.27,.83,.42,40]
+    ].map(([x,y,z,R,h,count],id)=>({x,y,z,R,h,id, rays:Array.from({length:count},()=>{
+      const y=2*r()-1, a=TAU*r(), d=Math.sqrt(1-y*y);
+      return [d*Math.cos(a),y,d*Math.sin(a)];
+    })}));
+    const trailN=Math.floor(N*.075);
+    while(b.i<trailN){
+      const f=bursts[b.i%bursts.length], t=r()**.73, j=(1-t)*.045+.012;
+      layer[b.i]=4+f.id;
+      add(b,f.x*(.80+.20*t)+(r()-.5)*j,-1.55+(f.y+1.55)*t,f.z*t+(r()-.5)*j,
+        mix([.67,.20,.10],[.97,.74,.39],t),.20+.55*t*r());
     }
-    while (b.i < b.N) {
-      const x = B[Math.floor(r() * B.length)], d = x.rays[Math.floor(r() * 38)];
-      const dist = x.R * (0.18 + 0.82 * Math.sqrt(r())), j = 0.07;
-      const white = r() < 0.08, q = dist / x.R;
-      const c = white ? [1, 1, 1] : hsv(x.h + (r() - 0.5) * 0.03, 0.85, 1);
-      add(b, x.c[0] + (d[0] + (r() - 0.5) * j) * dist, x.c[1] + (d[1] + (r() - 0.5) * j) * dist - q * q * 0.15, x.c[2] + (d[2] + (r() - 0.5) * j) * dist, c, 0.35 + 0.65 * q * q);
+    while(b.i<N){
+      const f=bursts[Math.floor(r()*bursts.length)], d=f.rays[Math.floor(r()*f.rays.length)];
+      const t=.19+.81*Math.sqrt(r()), q=t*f.R, drift=.018+.05*t;
+      const spark=r()<.061, tip=.045+.27*t**4;
+      const c=spark?mix([1,.87,.69],[.94,1,1],r()):mix(hsv(f.h+(r()-.5)*.036,.81,1),[1,.90,.67],tip);
+      layer[b.i]=4+f.id;
+      add(b,(f.x+(d[0]+(r()-.5)*drift)*q)*.86,(f.y+(d[1]+(r()-.5)*drift)*q-t*t*.21)*.86,
+        (f.z+(d[2]+(r()-.5)*drift)*q)*.86,c,spark?1.03+.26*r():.34+.68*t*t+.14*r());
     }
-    const out = done(b);
-    for (let i = 0; i < out.pos.length; i++) out.pos[i] *= 0.8;
-    return out;
+    return {...done(b),layer};
   }
 
   /* ---------- 地球：大陆掩膜 + 海洋 + 云层 + 大气辉光 ---------- */
-  const LAND = [[-100, 50, 32, 14], [-112, 66, 25, 10], [-152, 65, 12, 7], [-102, 23, 9, 8], [-42, 72, 11, 7],
-    [-60, -8, 15, 16], [-68, -33, 7, 12],
-    [5, 8, 28, 14], [30, -12, 12, 16], [47, -19, 2.5, 6],
-    [22, 50, 22, 9], [42, 58, 22, 7], [-4, 40, 6, 4], [16, 63, 6, 6],
-    [90, 52, 42, 13], [103, 33, 24, 11], [78, 21, 10, 10], [105, 12, 7, 8], [45, 23, 10, 8], [62, 45, 16, 7], [138, 37, 3, 8], [115, -3, 20, 4],
-    [134, -25, 14, 9]];
-  const isLand = (lon, lat) => {
-    if (lat < -70) return true;
-    for (const e of LAND) { const dx = (lon - e[0]) / e[2], dy = (lat - e[1]) / e[3]; if (dx * dx + dy * dy < 1) return true; }
+  // A coarse procedural silhouette, not a geographic map or a texture fetch.
+  const LAND = [
+    [[-167,67],[-147,70],[-128,61],[-102,78],[-66,74],[-63,49],[-76,26],[-87,17],[-98,22],[-116,33],[-125,48],[-148,58]],
+    [[-82,11],[-71,13],[-52,6],[-36,-8],[-48,-29],[-66,-56],[-75,-37],[-80,-12]],
+    [[-54,61],[-44,60],[-21,72],[-25,81],[-47,84],[-63,75]],
+    [[-12,36],[-8,47],[-4,56],[15,63],[24,71],[45,70],[58,68],[79,73],[119,74],[163,67],[174,60],[150,49],[135,38],[119,22],[109,9],[101,5],[96,19],[87,23],[74,9],[64,26],[49,29],[35,31],[31,45],[22,38],[7,42]],
+    [[-17,33],[8,37],[29,32],[41,15],[52,11],[43,-9],[31,-29],[18,-35],[11,-20],[2,-7],[-10,5],[-16,16]],
+    [[43,-13],[51,-15],[48,-24],[43,-24]],
+    [[112,-23],[116,-15],[130,-12],[141,-14],[153,-25],[149,-38],[137,-40],[116,-34]],
+    [[166,-35],[177,-38],[176,-46],[167,-48]],
+    [[96,5],[104,7],[118,0],[132,-4],[147,-7],[145,-12],[117,-8],[104,-6]],
+    [[128,32],[139,42],[143,45],[142,36],[133,28]]
+  ].map(p=>({p, minX:Math.min(...p.map(v=>v[0])), maxX:Math.max(...p.map(v=>v[0])),
+    minY:Math.min(...p.map(v=>v[1])),maxY:Math.max(...p.map(v=>v[1]))}));
+  const isLand = (lon,lat) => {
+    if(lat<-70+2.2*Math.sin(lon*.17)) return true;
+    const x=lon+1.65*Math.sin(lat*.27)+.62*Math.sin(lon*.66);
+    const y=lat+1.15*Math.sin(lon*.28)+.55*Math.cos(lat*.76);
+    for(const a of LAND) {
+      if(x<a.minX||x>a.maxX||y<a.minY||y>a.maxY)continue;
+      let inPoly=false;
+      for(let i=0,j=a.p.length-1;i<a.p.length;j=i++){
+        const [u,v]=a.p[i],[w,z]=a.p[j];
+        if((v>y)!==(z>y) && x<(w-u)*(y-v)/(z-v)+u)inPoly=!inPoly;
+      }
+      if(inPoly)return true;
+    }
     return false;
   };
   function earth(N) {
-    const r = rng(31), b = alloc(N);
-    const surfN = Math.floor(N * 0.84), cloudN = Math.floor(N * 0.07);
-    const R = 1.05, rotY = -0.35;
-    for (let k = 0; k < surfN; k++) {
-      const y = r() * 2 - 1, th = r() * TAU, s = Math.sqrt(1 - y * y), rad = R * (0.995 + r() * 0.006);
-      const lat = Math.asin(y) * 180 / Math.PI, lon = ((th * 180 / Math.PI + 180) % 360) - 180;
-      let c, br = 1;
-      if (Math.abs(lat) > 74) c = [0.92, 0.96, 1.0];
-      else if (isLand(lon, lat)) {
-        const n = 0.5 + 0.5 * Math.sin(lon * 0.11 + Math.sin(lat * 0.17) * 2) * Math.cos(lat * 0.13);
-        c = mix([0.25, 0.68, 0.3], [0.88, 0.72, 0.42], n * (Math.abs(lat) < 25 ? 0.3 : 0.85));
-      } else c = mix([0.04, 0.16, 0.55], [0.08, 0.3, 0.8], 0.5 + 0.5 * Math.sin(lat * 0.05));
-      const l = lon * Math.PI / 180 + rotY;
-      add(b, Math.sin(l) * s * rad, y * rad, Math.cos(l) * s * rad, c, br);
+    const r=rng(331),b=alloc(N),layer=new Float32Array(N),R=1.05,turn=-.30;
+    const surfaceN=Math.floor(N*.79), cloudEnd=Math.floor(N*.924);
+    const cp=Math.cos(.26),sp=Math.sin(.26);
+    const paint=(x,y,z,c,br)=>add(b,x,y*cp-z*sp,y*sp+z*cp,c,br);
+    while(b.i<surfaceN){
+      const y=2*r()-1,t=TAU*r(),d=Math.sqrt(1-y*y),rr=R*(.994+.010*r());
+      const lat=Math.asin(y)*180/Math.PI, lon=(t*180/Math.PI+180)%360-180;
+      let c, gain=.84+.24*r();
+      if(lat>73||lat<-70+2.2*Math.sin(lon*.17)){c=[.88,.96,1];gain+=.35;}
+      else if(isLand(lon,lat)){
+        const noise=.53+.26*Math.sin(lon*.17+1.7*Math.sin(lat*.23))+.16*Math.cos(lat*.46+lon*.10);
+        const dry=Math.exp(-((Math.abs(lat)-25)**2)/160);
+        c=mix([.28,.86,.36],[.99,.78,.39],clamp(.10+.58*dry+noise*.25,0,1));
+        gain+=.63;
+      } else {
+        const swell=.52+.23*Math.sin(lon*.085+lat*.19)+.19*Math.cos(lat*.28);
+        c=mix([.025,.12,.39],[.14,.47,.92],swell);
+      }
+      const a=lon*Math.PI/180+turn;
+      layer[b.i]=20;
+      paint(Math.sin(a)*d*rr,y*rr,Math.cos(a)*d*rr,c,gain);
     }
-    for (let k = 0; k < cloudN; k++) {
-      const y = r() * 2 - 1, th = r() * TAU, s = Math.sqrt(1 - y * y), rad = R * 1.025;
-      add(b, s * Math.cos(th) * rad, y * rad, s * Math.sin(th) * rad, [1, 1, 1], 0.25 + 0.2 * r());
+    while(b.i<cloudEnd){
+      const y=2*r()-1,t=TAU*r(),d=Math.sqrt(1-y*y);
+      const sky=.48+.26*Math.sin(16*y+2.65*Math.cos(3*t+y*4))+.17*Math.sin(8*t+29*y);
+      if(r()>sky)continue;
+      const rr=R*(1.017+.024*r());
+      layer[b.i]=21;
+      paint(Math.sin(t)*d*rr,y*rr,Math.cos(t)*d*rr,[.87,.97,1],.22+.43*sky);
     }
-    while (b.i < b.N) { // 大气辉光
-      const y = r() * 2 - 1, th = r() * TAU, s = Math.sqrt(1 - y * y), rad = R * (1.06 + r() * r() * 0.1);
-      add(b, s * Math.cos(th) * rad, y * rad, s * Math.sin(th) * rad, [0.45, 0.7, 1.0], 0.35 * (1 - (rad / R - 1.06) / 0.1) + 0.05);
+    while(b.i<N){
+      const y=2*r()-1,t=TAU*r(),d=Math.sqrt(1-y*y),rr=R*(1.034+.117*r()**1.8);
+      layer[b.i]=22;
+      paint(Math.sin(t)*d*rr,y*rr,Math.cos(t)*d*rr,[.25,.66,1],.15+.32*r());
     }
-    return done(b);
+    return {...done(b),layer};
   }
 
   /* ---------- 千里江山：三层青绿山水浮雕 + 江水 + 云雾 ---------- */
   function shanshui(N) {
-    const r = rng(21), b = alloc(N);
-    const L = [
-      { z: 0.55, h: 0.78, n: 7, cLow: [0.82, 0.74, 0.52], cMid: [0.30, 0.66, 0.48], cHigh: [0.42, 0.68, 0.86] },
-      { z: 0.05, h: 1.08, n: 8, cLow: [0.74, 0.70, 0.50], cMid: [0.30, 0.60, 0.58], cHigh: [0.36, 0.60, 0.84] },
-      { z: -0.5, h: 1.42, n: 7, cLow: [0.62, 0.64, 0.66], cMid: [0.32, 0.54, 0.68], cHigh: [0.34, 0.52, 0.80] }
+    const r=rng(21), b=alloc(N), layer=new Float32Array(N);
+    const L=[
+      {z:.59,h:.76,n:6,cLow:[.76,.62,.37],cMid:[.14,.59,.42],cHigh:[.46,.84,.76]},
+      {z:.04,h:1.11,n:8,cLow:[.45,.56,.42],cMid:[.21,.53,.56],cHigh:[.37,.71,.78]},
+      {z:-.53,h:1.44,n:7,cLow:[.27,.35,.49],cMid:[.28,.45,.66],cHigh:[.55,.67,.84]}
     ];
     for (const l of L) {
       l.pk = [];
@@ -507,27 +563,51 @@ const PARTICLE_MODELS = (() => {
       for (let x = -2.7; x <= 2.7; x += 0.05) peak = Math.max(peak, gauss(x));
       l.ridge = (x) => gauss(x) / peak;
     }
-    const riverN = Math.floor(N * 0.10), mistN = Math.floor(N * 0.06), rest = b.N - riverN - mistN, per = Math.floor(rest / 3);
+    const riverN=Math.floor(N*.094), mistN=Math.floor(N*.06), fallsN=Math.floor(N*.025);
+    const per=Math.floor((N-riverN-mistN-fallsN)/3);
     for (const l of L) {
       for (let k = 0; k < per; k++) {
-        const x = r() * 5.6 - 2.8, rd = l.ridge(x), vol = r() < 0.22;
-        let y, c, br;
-        if (vol) { y = -0.95 + r() * (rd * l.h + 0.95); c = mix(l.cLow, [0.08, 0.18, 0.2], 0.5); br = 0.45; }
-        else {
-          y = rd * l.h - 0.2 + r() * 0.07;
-          c = rd < 0.6 ? mix(l.cLow, l.cMid, rd / 0.6) : mix(l.cMid, l.cHigh, (rd - 0.6) / 0.4);
-          br = 0.75 + 0.25 * r();
+        const x=r()*5.6-2.8, rd=l.ridge(x), s=r();
+        const top=rd*l.h-.18, fill=s<.28, strata=.5+.5*Math.sin(x*8+1.8*Math.sin(x*2.1));
+        let y,c,gain;
+        if(fill){
+          const u=Math.pow(r(),.65);
+          y=-.94+(top+.94)*u;
+          c=mix(l.cLow,l.cMid,.25+u*.58);
+          gain=.22+.47*u*(.45+.55*strata);
+        } else {
+          y=top-.03+(r()-.1)*.055;
+          c=rd<.61?mix(l.cLow,l.cMid,rd/.61):mix(l.cMid,l.cHigh,(rd-.61)/.39);
+          gain=.46+.40*r()+.16*strata;
         }
-        const z = l.z + (r() - 0.5) * 0.34;
-        add(b, x * 0.86, (y - 0.2) * 0.86, z, c, br);
+        const z=l.z+(r()-.5)*(fill?.43:.20);
+        add(b,x*.86,(y-.2)*.86,z,c,gain);
       }
     }
-    for (let k = 0; k < riverN; k++) {
-      const boat = r() < 0.015;
-      add(b, (r() * 5.6 - 2.8) * 0.86, (-1.0 + r() * 0.18 - 0.2) * 0.86, -0.85 + r() * 1.4, boat ? [0.95, 0.75, 0.3] : [0.72, 0.84, 0.95], boat ? 1 : 0.35 + 0.5 * r());
+    for(let k=0;k<riverN;k++){
+      const boat=k<riverN*.025, x=r()*5.6-2.8, z=-.81+1.48*r();
+      if(boat){
+        const a=k%2===0?-.83:1.08,t=r()*2-1;
+        add(b,a+.13*t,-1.00+.022*Math.sin(r()*Math.PI)*(1-t*t),.51+(r()-.5)*.05,[.98,.72,.34],.57+.37*r());
+      } else {
+        const bank=.044*Math.sin(x*1.6+z*2.0);
+        const y=(-1.04+r()*.115+bank-.20)*.86;
+        add(b,x*.86,y,z,mix([.24,.52,.59],[.66,.85,.92],r()),.23+.45*r());
+      }
     }
-    for (let k = 0; k < mistN; k++) add(b, (r() * 5.6 - 2.8) * 0.86, (-0.55 + r() * 0.9 - 0.2) * 0.86, -0.9 + r() * 1.8, [0.9, 0.95, 1.0], 0.14 + 0.12 * r());
-    return done(b);
+    for(let k=0;k<fallsN;k++){
+      const t=r(), a=k%2, x=a?.94:-.93;
+      layer[b.i]=31;
+      add(b,x+.050*t*t+(r()-.5)*(.012+.031*t),(.24+a*.11)-t*.96,.48+a*.10+t*.18,
+        mix([.39,.74,.79],[.80,.90,.83],1-t),.37+.48*(1-t)+.10*r());
+    }
+    for(let k=0;k<mistN;k++){
+      const x=r()*5.6-2.8, band=k%3;
+      layer[b.i]=30;
+      add(b,x*.86,-.54+band*.14+.088*Math.sin(x*1.45+band*1.4)+(r()-.5)*.075,-.66+band*.63+(r()-.5)*.38,
+        [.63,.76,.80],.085+.16*r());
+    }
+    return {...done(b),layer};
   }
 
   return { heart, rose, saturn, fireworks, earth, shanshui, epiphyllum, accretion };
@@ -630,11 +710,24 @@ const material = new THREE.ShaderMaterial({
       vec3 p = mix(pa, pb, uMorph) + aRand * (1.4 * uMorph * (1.0-uMorph));
       vec3 c = mix(aColA, aColB, uMorph);
       float shell = mix(float(aLayerA > .5 && aLayerA < 1.5), float(aLayerB > .5 && aLayerB < 1.5), uMorph);
-      float core = mix(float(aLayerA > 1.5), float(aLayerB > 1.5), uMorph);
-      float orbit = mix(float(abs(aLayerA) > .5), float(abs(aLayerB) > .5), uMorph);
+      float core = mix(float(aLayerA > 1.5 && aLayerA < 2.5), float(aLayerB > 1.5 && aLayerB < 2.5), uMorph);
+      float orbit = mix(float(abs(aLayerA) > .5 && abs(aLayerA) < 2.5), float(abs(aLayerB) > .5 && abs(aLayerB) < 2.5), uMorph);
       float disk = mix(float(aLayerA < -.5), float(aLayerB < -.5), uMorph);
       float outer = mix(float(aLayerA < -1.5), float(aLayerB < -1.5), uMorph);
+      float earth = mix(float(aLayerA > 19.5 && aLayerA < 22.5), float(aLayerB > 19.5 && aLayerB < 22.5), uMorph);
+      float air = mix(float(aLayerA == 22.0), float(aLayerB == 22.0), uMorph);
+      float saturn = mix(float(aLayerA == 10.0), float(aLayerB == 10.0), uMorph);
+      float satRing = mix(float(aLayerA == 11.0), float(aLayerB == 11.0), uMorph);
+      float falls = mix(float(aLayerA == 31.0), float(aLayerB == 31.0), uMorph);
+      float mist = mix(float(aLayerA == 30.0), float(aLayerB == 30.0), uMorph);
+      float petal = mix(float(aLayerA == 40.0), float(aLayerB == 40.0), uMorph);
+      float burstA = float(aLayerA > 3.5 && aLayerA < 9.5), burstB = float(aLayerB > 3.5 && aLayerB < 9.5);
+      float bursts = mix(burstA, burstB, uMorph);
+      float phase = mix(aLayerA*burstA, aLayerB*burstB, uMorph);
       vec3 normal = p;
+      if (mist > .001) p.x += mist*.018*sin(t*.29+aSeed*7.0);
+      if (petal > .001) p.xz *= 1.0 + petal*.036*sin(t*1.11)*smoothstep(.08,.43,length(p));
+      if (bursts > .001) p.y -= .025*bursts*sin(t*.89+phase)*fract(aSeed*11.4);
       float flutter = mix(1.0, .057, orbit);
       p += vec3(sin(t*0.8+aSeed*31.0), cos(t*0.7+aSeed*47.0), sin(t*0.9+aSeed*19.0)) * .01 * flutter;
       float k = s * s;
@@ -662,10 +755,24 @@ const material = new THREE.ShaderMaterial({
       float close = clamp(uOrbitZoom - 1.0, 0.0, 1.15);
       float accented = mix(1.0, 1.04 + .44*shell*limb + .46*core + glint*(.36+.15*edge)
         - .11*outer + close*(.30*shell + .17*disk + .15*core), orbit);
+      float skinLight = 1.0;
+      if (earth + saturn > .001) {
+        vec3 n = normalize(mat3(modelViewMatrix)*normal + vec3(0.0,0.0,.0001));
+        float day = .63 + .37*smoothstep(-.50,.8,dot(n,vec3(-.39,.45,.80)));
+        float nearSide = smoothstep(-.20,.42,n.z);
+        float rimGlow = pow(clamp(1.0-abs(n.z),0.0,1.0),3.2);
+        skinLight = mix(1.0, day*(.23+.77*nearSide) + air*.73*rimGlow, earth);
+        skinLight *= mix(1.0,(.80+.27*day)*(.67+.33*nearSide),saturn);
+        c = mix(c,vec3(.34,.72,1.0),air*.56*rimGlow);
+      }
+      float fireFade = mix(1.0,.77+.42*smoothstep(-.35,.89,sin(t*1.65+phase*1.95)),bursts);
+      float waterGlint = mix(1.0,.77+.25*sin(p.y*135.0-t*5.8+aSeed*7.0),falls);
+      accented *= 1.0+.22*bursts*glint+.13*earth+.14*air+.13*satRing+.07*saturn;
       gl_PointSize = uSize * uProjFactor * v * accented * (1.0 + s*mix(.25,.08,orbit)) / max(.1, -mv.z);
       vColor = c; vSeed = aSeed; vOrbit = orbit;
       vFade = uDensity * (1.0 - s*mix(.30,.12,orbit)) *
-        mix(1.0, .82 + .73*limb, shell) * mix(1.0, 1.09 + .22*edge - .14*outer, disk);
+        mix(1.0, .82 + .73*limb, shell) * mix(1.0, 1.09 + .22*edge - .14*outer, disk) *
+        skinLight * fireFade * waterGlint * (1.0+.18*satRing);
     }`,
   fragmentShader: `
     precision highp float;
