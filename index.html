@@ -844,7 +844,9 @@ const PACKED_ASSETS = {
   "wasm/vision_wasm_nosimd_internal.wasm": ["MQOHf0skAvmHkQfbL3aqruco4ZhZEpQBZlBv3c87wBk=", "g+mw7IWoI1/kAM4qHtWR6c5FUvHTrezTn+L+dF6Bews=", "qSYAAu/J5qxyKsmLZB3OU7OmVWofcAC3w5Ff90iQeJw=", "zzBNBCUhQF4cANg3pKpMeWjDk2vMdS8jyplr2+6KG/I="],
 };
 const MODEL_INTEGRITY = '+8KjAIDDxVcJO13fwzRpgTLrNBBEzO4yLM+LzzYHzeE=';
-const HAND_START_TIMEOUT = 22000;
+// A separate delivery network for the exact same fingerprinted bytes.
+const PACK_MIRROR = 'https://fastly.jsdelivr.net/gh/derekFixBug/particle-gestures@5fed62f3935001526cab4483899e3bcd9992b585';
+const HAND_START_TIMEOUT = 30000;
 let runtime = null, landmarker = null, loadJob = null;
 // The MediaPipe loader uses a global ModuleFactory; never have two initializers
 // contend for it if the user cancels and retries during WASM initialization.
@@ -879,12 +881,42 @@ function waitOrAbort(promise, signal) {
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
+const RUNTIME_CACHE_NAME = 'jzy-galaxy-hand-sha256-v1';
+let runtimeCachePromise;
+function handAssetCache() {
+  if (typeof caches === 'undefined') return null;
+  if (!runtimeCachePromise) runtimeCachePromise = caches.open(RUNTIME_CACHE_NAME).catch(() => null);
+  return runtimeCachePromise;
+}
+async function verifies(buffer, integrity) {
+  if (!globalThis.crypto?.subtle) return false;
+  const hash = await crypto.subtle.digest('SHA-256', buffer);
+  return btoa(String.fromCharCode(...new Uint8Array(hash))) === integrity;
+}
 async function fetchPinned(url, integrity, signal) {
+  const storage = await handAssetCache();
+  const key = new URL(`./.gesture-cache/${encodeURIComponent(integrity)}`, location.href);
+  if (storage) {
+    try {
+      const hit = await storage.match(key);
+      if (hit) {
+        const bytes = await hit.arrayBuffer();
+        if (await verifies(bytes, integrity)) return bytes;
+        void storage.delete(key).catch(() => {});
+      }
+    } catch (_) {}  // Restricted/private contexts keep HTTP cache and mirrors.
+  }
   const response = await fetch(url, {
     integrity: `sha256-${integrity}`, credentials: 'omit', cache: 'force-cache', signal
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
-  return response.arrayBuffer();
+  const bytes = await response.arrayBuffer();
+  if (storage && await verifies(bytes, integrity)) {
+    // The cache key is content, not a particular CDN URL; incomplete or wrong
+    // responses never reach this write. Avoid delaying the first inference.
+    void storage.put(key, new Response(bytes)).catch(() => {});
+  }
+  return bytes;
 }
 function source(url, integrity) {
   return signal => fetchPinned(url, integrity, signal);
@@ -892,9 +924,33 @@ function source(url, integrity) {
 // Static Workers do not support byte ranges. Separate versioned parts allow
 // browsers to download and cache large compressed assets in parallel.
 function packedSource(url, hashes) {
+  const mirror = `${PACK_MIRROR}/${url.replace(/^\.\//, '')}`;
   return async signal => {
-    const chunks = await Promise.all(hashes.map((integrity, i) => fetchPinned(`${url}.gz.part${i}`, integrity, signal)));
-    return new Response(new Blob(chunks).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    let next = 0;
+    const chunks = new Array(hashes.length);
+    const worker = async () => {
+      while (next < hashes.length && !controller.signal.aborted) {
+        const i = next++;
+        // Alternate routes and retry only the stalled part. Keep a small pool
+        // so a slow connection isn't starved by too many competing requests.
+        const roots = i % 2 ? [url, mirror] : [mirror, url];
+        chunks[i] = await fetchFirst(roots.map(base =>
+          source(`${base}.gz.part${i}`, hashes[i])
+        ), controller.signal, [1700]);
+      }
+    };
+    try {
+      await Promise.all(Array.from({length: Math.min(4, hashes.length)}, worker));
+      if (signal.aborted) throw signal.reason;
+      return new Response(new Blob(chunks).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    } finally {
+      signal.removeEventListener('abort', abort);
+      controller.abort();
+    }
   };
 }
 async function fetchFirst(sources, signal, hedges = [1500, 4200]) {
@@ -904,11 +960,18 @@ async function fetchFirst(sources, signal, hedges = [1500, 4200]) {
   else signal.addEventListener('abort', abort, { once: true });
   const timers = [];
   try {
-    return await Promise.any(sources.map(async (read, i) => {
-      if (i) await waitOrAbort(new Promise(resolve => {
-        timers.push(setTimeout(resolve, hedges[i - 1]));
-      }), group.signal);
-      return read(group.signal);
+    let previousFailure = null;
+    return await Promise.any(sources.map((read, i) => {
+      const waitForFailure = previousFailure;
+      let notifyFailure;
+      previousFailure = new Promise(resolve => { notifyFailure = resolve; });
+      return (async () => {
+        if (i) await waitOrAbort(Promise.race([waitForFailure, new Promise(resolve => {
+          timers.push(setTimeout(resolve, hedges[i - 1]));
+        })]), group.signal);
+        try { return await read(group.signal); }
+        catch (error) { notifyFailure(); throw error; }
+      })();
     }));
   } finally {
     timers.forEach(clearTimeout);
@@ -920,15 +983,19 @@ function fetchTasks(path, signal) {
   const pinned = TASKS_INTEGRITY[path], pack = PACKED_ASSETS[path];
   const local = `${TASKS_LOCAL}/${path}`;
   const preferPack = pack && typeof DecompressionStream === 'function';
-  const primary = preferPack ? packedSource(local, pack) : source(local, pinned);
-  return fetchFirst([primary, ...TASKS_CDN.map(base => source(`${base}/${path}`, pinned))], signal,
-    preferPack ? [3300, 7900] : undefined);
+  const mirrors = TASKS_CDN.map(base => source(`${base}/${path}`, pinned));
+  if (preferPack) {
+    // The npm CDN already serves compressed WASM; start it immediately and
+    // use part-level failover instead of betting on one long CDN stream.
+    return fetchFirst([mirrors[0], packedSource(local, pack), mirrors[1]], signal, [900, 9600]);
+  }
+  return fetchFirst([source(local, pinned), ...mirrors], signal);
 }
 function fetchHandModel(signal) {
   const usePack = typeof DecompressionStream === 'function';
   const options = MODEL_URLS.map(url => source(url, MODEL_INTEGRITY));
   if (usePack) options[0] = packedSource(MODEL_URLS[0], PACKED_ASSETS.model);
-  return fetchFirst(options, signal, usePack ? [3800, 8400] : undefined);
+  return fetchFirst(options, signal, usePack ? [5300, 12300] : undefined);
 }
 async function readHandRuntime(signal) {
   const moduleAndWasm = (async () => {
