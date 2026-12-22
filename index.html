@@ -55,8 +55,10 @@
 
   @property --halo{syntax:"<color>";inherits:true;initial-value:#51132e}
   html,body{background:#06060e;transition:--halo 1s ease}
-  body{--halo:#51132e;background:radial-gradient(ellipse at 50% 44%,color-mix(in srgb,var(--halo) 65%,transparent),transparent 49%),radial-gradient(ellipse at 80% 100%,#14102b,transparent 58%)}
-  #stars{position:fixed;inset:0;width:100%;height:100%}
+  body{--halo:#51132e;--floor-glow:#14102b;background:radial-gradient(ellipse at 50% 44%,color-mix(in srgb,var(--halo) 65%,transparent),transparent 49%),radial-gradient(ellipse at 80% 100%,var(--floor-glow),transparent 58%)}
+  body[data-scene=accretion]{--floor-glow:#080e19}
+  #stars{position:fixed;inset:0;width:100%;height:100%;transition:opacity .65s ease}
+  body[data-scene=accretion] #stars{opacity:.28}
   button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
   :focus-visible,input[type=range]:focus-visible{outline:2px solid #ecdfff;outline-offset:4px}
   #brand{position:fixed;top:calc(28px + env(safe-area-inset-top));left:max(3vw,env(safe-area-inset-left));display:flex;align-items:center;gap:12px;pointer-events:none}
@@ -382,27 +384,38 @@ const PARTICLE_MODELS = (() => {
   /* ---------- 引力环：白金球壳、中心亮核、冰蓝星尘盘 ---------- */
   function accretion(N) {
     const r = rng(163), b = alloc(N), layer = new Float32Array(N);
-    const dustLimit = Math.floor(N * .683), shellLimit = Math.floor(N * .985);
-    // The material rotates the disk in its own plane, then inclines it into 3D.
-    // Leave a genuine clear gap between the shell and dust: not a screen-space mask.
+    const innerLimit = Math.floor(N * .46), dustLimit = Math.floor(N * .731);
+    const shellLimit = Math.floor(N * .986);
+    // A bright inner disk, a real radial gap, and a thinner, wider dust belt.
+    // The gaps remain physical in close-ups and when the disk is rotated.
     while (b.i < dustLimit) {
-      const q = 1.37 + r() * 1.79, a = r() * TAU;
-      const fade = 1 - clamp((q - 2.28) / .90, 0, 1);
-      const seam = .78 + .22 * Math.sin(q * 29 + Math.sin(q * 14) * .75);
-      const lane = .88 + .12 * Math.cos(3 * a - q * 5.2);
-      if (r() > (.18 + .80 * fade) * seam * lane) continue;
-      const rare = r() < .035, shade = r();
-      const c = rare ? [.79, .94, 1] : mix([.21, .49, .68], [.55, .82, .97], shade);
-      layer[b.i] = -1;
-      add(b, Math.cos(a)*q, Math.sin(a)*q, (r()+r()+r()-1.5)*(.035+.06*fade), c,
-        (.62 + .38 * r()) * (.48 + .52 * fade) * (rare ? 1.24 : 1));
+      const outer = b.i >= innerLimit;
+      const q = outer ? 2.37 + 1.12*r() : 1.43 + .86*r();
+      const a = r() * TAU;
+      const dist = outer ? (q-2.37)/1.12 : (q-1.43)/.86;
+      const envelope = outer
+        ? .27 + .73 * Math.sin(Math.PI * dist**.75)**1.35
+        : .37 + .63 * Math.sin(Math.PI*dist)**.58;
+      const filaments = .77 + .23*Math.cos(q*34 + .78*Math.sin(a*2 - q*7));
+      const sectors = .84 + .16*Math.cos(a*3 + q*5.5);
+      if (r() > envelope * filaments * sectors) continue;
+      const spark = r() < (outer ? .075 : .041), tone = r();
+      const c = spark ? [.87,.98,1] :
+        outer ? mix([.23,.46,.63], [.58,.79,.93], tone) :
+          mix([.31,.62,.80], [.67,.87,.98], tone);
+      // The outer belt has rare particles out of the mid-plane, not a flat texture.
+      const thickness = outer ? .14 : .067;
+      const z = (r()+r()+r()-1.5)*thickness * (spark && outer ? 1.65 : 1.0);
+      layer[b.i] = outer ? -2 : -1;
+      add(b, Math.cos(a)*q, Math.sin(a)*q, z, c,
+        (.70+.30*r()) * (outer ? .39 + .61*(1-dist)**.42 : .85+.15*envelope) * (spark ? 1.22 : 1));
     }
     while (b.i < shellLimit) {
       const z = 2*r()-1, a = TAU*r(), s = Math.sqrt(1-z*z);
-      const q = 1.022 + .042*r(), rare = r() < .055;
+      const q = 1.102 + .050*r(), rare = r() < .075;
       layer[b.i] = 1;
       add(b, s*Math.cos(a)*q, s*Math.sin(a)*q, z*q,
-        rare ? [1, .99, .85] : mix([.56,.47,.23], [1,.94,.57], r()), .70 + .30 * r());
+        rare ? [1, .99, .84] : mix([.67,.58,.31], [1,.96,.67], r()), .80 + .20 * r());
     }
     while (b.i < N) {
       const z = 2*r()-1, a = TAU*r(), s = Math.sqrt(1-z*z), q = .008 + .105 * r()**2.6;
@@ -590,7 +603,7 @@ geo.setDrawRange(0, N);
 
 const uniforms = {
   uMorph: { value: 1 }, uSpread: { value: 0 }, uScale: { value: 1 }, uTime: { value: 0 },
-  uDensity: { value: 1 }, uSize: { value: 0.012 }, uProjFactor: { value: 1 },
+  uDensity: { value: 1 }, uOrbitZoom: { value: 1 }, uSize: { value: 0.012 }, uProjFactor: { value: 1 },
   uColor: { value: new THREE.Color(0.494, 0.784, 1.0) }, uMix: { value: 0.8 }
 };
 const material = new THREE.ShaderMaterial({
@@ -598,10 +611,10 @@ const material = new THREE.ShaderMaterial({
   vertexShader: `
     attribute vec3 aPosA; attribute vec3 aColA; attribute vec3 aPosB; attribute vec3 aColB; attribute vec3 aRand; attribute float aSeed;
     attribute float aLayerA; attribute float aLayerB;
-    uniform float uMorph, uSpread, uScale, uTime, uSize, uProjFactor, uDensity;
+    uniform float uMorph, uSpread, uScale, uTime, uSize, uProjFactor, uDensity, uOrbitZoom;
     varying vec3 vColor; varying float vSeed, vFade, vOrbit;
     vec3 orbitDisk(vec3 p, float t){
-      float a = t*(.065+.008/(.13+length(p))) + .04;
+      float a = t*(.082+.023/(.14+length(p))) + .04;
       float ca = cos(a), sa = sin(a);
       p.xy = mat2(ca, sa, -sa, ca) * p.xy;
       // A nearly face-on rest pose with real depth when turning edge-on.
@@ -619,11 +632,15 @@ const material = new THREE.ShaderMaterial({
       float shell = mix(float(aLayerA > .5 && aLayerA < 1.5), float(aLayerB > .5 && aLayerB < 1.5), uMorph);
       float core = mix(float(aLayerA > 1.5), float(aLayerB > 1.5), uMorph);
       float orbit = mix(float(abs(aLayerA) > .5), float(abs(aLayerB) > .5), uMorph);
+      float disk = mix(float(aLayerA < -.5), float(aLayerB < -.5), uMorph);
+      float outer = mix(float(aLayerA < -1.5), float(aLayerB < -1.5), uMorph);
       vec3 normal = p;
-      float flutter = mix(1.0, .21, orbit);
+      float flutter = mix(1.0, .057, orbit);
       p += vec3(sin(t*0.8+aSeed*31.0), cos(t*0.7+aSeed*47.0), sin(t*0.9+aSeed*19.0)) * .01 * flutter;
       float k = s * s;
-      p += aRand * k * mix(1.9, .40, orbit) * (0.45 + 0.55 * fract(aSeed*13.7));
+      // A palm gesture expands the silhouette; it must not dissolve the shell.
+      float orbitDust = .010 + .046*disk + .048*outer - .008*core;
+      p += aRand * k * mix(1.9, orbitDust, orbit) * (0.45 + 0.55 * fract(aSeed*13.7));
       p.x += sin(t*1.3+aSeed*50.0) * s * .12 * flutter;
       p.y += cos(t*1.1+aSeed*70.0) * s * .12 * flutter;
       p *= uScale;
@@ -635,11 +652,20 @@ const material = new THREE.ShaderMaterial({
         limb = pow(1.0 - abs(dot(n, normalize(-mv.xyz))), 5.0);
         c = mix(c, vec3(1.0, .985, .76), shell * limb * .80);
       }
+      float edge = 0.0;
+      if (disk > .001){
+        vec3 axis = normalize(mat3(modelViewMatrix) * vec3(0.0, -.1197, .9928));
+        edge = 1.0-smoothstep(.10, .61, abs(axis.z));
+      }
       float v = .55 + .9 * fract(aSeed*7.31);
-      float accented = mix(1.0, .95 + .46 * shell * limb + .55 * core, orbit);
-      gl_PointSize = uSize * uProjFactor * v * accented * (1.0 + s*.25) / max(.1, -mv.z);
+      float glint = smoothstep(.89, .998, fract(aSeed*61.3));
+      float close = clamp(uOrbitZoom - 1.0, 0.0, 1.15);
+      float accented = mix(1.0, 1.04 + .44*shell*limb + .46*core + glint*(.36+.15*edge)
+        - .11*outer + close*(.30*shell + .17*disk + .15*core), orbit);
+      gl_PointSize = uSize * uProjFactor * v * accented * (1.0 + s*mix(.25,.08,orbit)) / max(.1, -mv.z);
       vColor = c; vSeed = aSeed; vOrbit = orbit;
-      vFade = uDensity * (1.0 - .3 * s) * mix(1.0, .56 + .85 * limb, shell);
+      vFade = uDensity * (1.0 - s*mix(.30,.12,orbit)) *
+        mix(1.0, .82 + .73*limb, shell) * mix(1.0, 1.09 + .22*edge - .14*outer, disk);
     }`,
   fragmentShader: `
     precision highp float;
@@ -683,6 +709,7 @@ function setModel(name, instant = false) {
   if (currentModel && !instant) { uniforms.uMorph.value = 0; morphT = 0; morphActive = true; }
   else { uniforms.uMorph.value = 1; morphActive = false; }
   currentModel = name;
+  document.body.dataset.scene = name;
   document.body.style.setProperty('--halo', halos[ORDER.indexOf(name)]);
   document.querySelectorAll('.chip').forEach(c => {
     const selected = c.dataset.model === name;
@@ -1447,8 +1474,11 @@ function animate() {
   orbitFrame += (ref - orbitFrame) * (reduced.matches ? 1 : 1 - Math.exp(-dt * 6));
   const framing = innerHeight < 521 ? 2.35 : (innerHeight < 680 ? 1.86 : 2.12);
   const expanded = innerHeight <= 520 || camera.aspect < .9 ? 2.43 : 3.02;
+  const bloom = cur.spread * (2 - cur.spread); // rapid response, then smooth settling
+  const palmZoom = .66 * bloom;
+  uniforms.uOrbitZoom.value = cur.scale * (1 + palmZoom);
   uniforms.uScale.value = cur.scale * (framing + (expanded - framing) * orbitFrame) *
-    (1 + beat + orbitFrame * .25 * cur.spread);
+    (1 + beat + orbitFrame * palmZoom);
   group.position.y = innerHeight < 521 ? 0 : .25 - .10 * orbitFrame;
   const sway = dragging || handPresent ? 0 : (.22 - .13*orbitFrame)*Math.sin(motion*.55);
   group.rotation.y += (tgt.rotY + sway - group.rotation.y) * lr;
