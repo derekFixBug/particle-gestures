@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>JZY Galaxy · 粒子星系</title>
 <link rel="modulepreload" href="./models/three-0.160.0/three.module.min.js">
 <style>
@@ -71,9 +71,9 @@
   #panel[hidden]{display:none}
   #panel label,#help{font-size:12px}
   #tune[aria-expanded=true],.chip.active{background:#ffffff12;border-color:#ffffff50}
-  #models{position:fixed;bottom:calc(26px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:grid;grid-template-columns:repeat(7,1fr);width:min(680px,calc(96vw - max(env(safe-area-inset-left),env(safe-area-inset-right)) - max(env(safe-area-inset-left),env(safe-area-inset-right))));padding:6px;gap:3px;border-radius:21px;background:#10101bbd}
+  #models{position:fixed;bottom:calc(26px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:grid;grid-template-columns:repeat(8,1fr);width:min(750px,calc(96vw - max(env(safe-area-inset-left),env(safe-area-inset-right)) - max(env(safe-area-inset-left),env(safe-area-inset-right))));padding:6px;gap:3px;border-radius:21px;background:#10101bbd}
   .chip{display:grid;justify-items:center;gap:5px;padding:6px 0 9px;color:#aba8c0;border:1px solid transparent;border-radius:15px;font-size:12px;transition:background .25s,color .25s;min-width:0}
-  .chip canvas{width:100%;max-width:68px;height:40px;object-fit:contain;transition:transform .35s}
+  .chip canvas{width:100%;min-width:0;max-width:68px;height:40px;object-fit:contain;transition:transform .35s}
   .chip.active,.chip:hover{color:white}
   .chip:hover canvas{transform:scale(1.13)}
   #toast{bottom:180px;z-index:5}
@@ -91,6 +91,13 @@
     #status{bottom:calc(100px + env(safe-area-inset-bottom));font-size:11px;letter-spacing:0}
     #previewWrap{top:calc(65px + env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));width:96px;height:72px}
     #previewWrap span{display:none}
+  }
+  @media(pointer:coarse){.chip{min-height:44px}}
+  @media(max-width:365px) and (min-height:521px){
+    #models{grid-template-columns:repeat(4,1fr)}
+    .chip{padding:2px 0 5px}
+    .chip canvas{height:26px}
+    #status{bottom:calc(120px + env(safe-area-inset-bottom))}
   }
   @media(max-height:520px){
     #models{bottom:calc(6px + env(safe-area-inset-bottom))}
@@ -171,7 +178,7 @@
     <b>只伸食指</b> — 左右旋转 · 上下俯仰；收起后可重新起手<br>
     <b>单指前后推拉</b> — 拉近 / 拉远<br>
     <b>鼠标 / 触屏</b> — 拖动旋转 · 滚轮或双指缩放<br>
-    <b>数字键 1–7</b> — 切换模型
+    <b>数字键 1–8</b> — 切换模型
   </div>
 </div>
 
@@ -183,6 +190,7 @@
   <button class="chip" data-model="earth"><canvas width="136" height="80" aria-hidden="true"></canvas>地球</button>
   <button class="chip" data-model="shanshui"><canvas width="136" height="80" aria-hidden="true"></canvas>千里江山</button>
   <button class="chip" data-model="epiphyllum"><canvas width="136" height="80" aria-hidden="true"></canvas>昙花</button>
+  <button class="chip" data-model="accretion"><canvas width="136" height="80" aria-hidden="true"></canvas>引力环</button>
 </div>
 
 <div id="previewWrap" class="glass"><canvas id="preview" width="192" height="144"></canvas><span>手势预览</span></div>
@@ -371,6 +379,39 @@ const PARTICLE_MODELS = (() => {
     return done(b);
   }
 
+  /* ---------- 引力环：白金球壳、中心亮核、冰蓝星尘盘 ---------- */
+  function accretion(N) {
+    const r = rng(163), b = alloc(N), layer = new Float32Array(N);
+    const dustLimit = Math.floor(N * .683), shellLimit = Math.floor(N * .985);
+    // The material rotates the disk in its own plane, then inclines it into 3D.
+    // Leave a genuine clear gap between the shell and dust: not a screen-space mask.
+    while (b.i < dustLimit) {
+      const q = 1.37 + r() * 1.79, a = r() * TAU;
+      const fade = 1 - clamp((q - 2.28) / .90, 0, 1);
+      const seam = .78 + .22 * Math.sin(q * 29 + Math.sin(q * 14) * .75);
+      const lane = .88 + .12 * Math.cos(3 * a - q * 5.2);
+      if (r() > (.18 + .80 * fade) * seam * lane) continue;
+      const rare = r() < .035, shade = r();
+      const c = rare ? [.79, .94, 1] : mix([.21, .49, .68], [.55, .82, .97], shade);
+      layer[b.i] = -1;
+      add(b, Math.cos(a)*q, Math.sin(a)*q, (r()+r()+r()-1.5)*(.035+.06*fade), c,
+        (.62 + .38 * r()) * (.48 + .52 * fade) * (rare ? 1.24 : 1));
+    }
+    while (b.i < shellLimit) {
+      const z = 2*r()-1, a = TAU*r(), s = Math.sqrt(1-z*z);
+      const q = 1.022 + .042*r(), rare = r() < .055;
+      layer[b.i] = 1;
+      add(b, s*Math.cos(a)*q, s*Math.sin(a)*q, z*q,
+        rare ? [1, .99, .85] : mix([.56,.47,.23], [1,.94,.57], r()), .70 + .30 * r());
+    }
+    while (b.i < N) {
+      const z = 2*r()-1, a = TAU*r(), s = Math.sqrt(1-z*z), q = .008 + .105 * r()**2.6;
+      layer[b.i] = 2;
+      add(b, s*Math.cos(a)*q, s*Math.sin(a)*q, z*q, mix([.68,.88,1], [1,.98,.81], r()), .65 + .35 * r());
+    }
+    return {...done(b), layer};
+  }
+
   /* ---------- 烟花：多组绽放 + 上升轨迹 ---------- */
   function fireworks(N) {
     const r = rng(5), b = alloc(N);
@@ -476,7 +517,7 @@ const PARTICLE_MODELS = (() => {
     return done(b);
   }
 
-  return { heart, rose, saturn, fireworks, earth, shanshui, epiphyllum };
+  return { heart, rose, saturn, fireworks, earth, shanshui, epiphyllum, accretion };
 })();
 // ===MODEL_END===
 if (typeof module !== 'undefined') module.exports = PARTICLE_MODELS;
@@ -533,6 +574,7 @@ scene.add(group);
 const geo = new THREE.BufferGeometry();
 const posA = new Float32Array(N * 3), colA = new Float32Array(N * 3);
 const posB = new Float32Array(N * 3), colB = new Float32Array(N * 3);
+const layerA = new Float32Array(N), layerB = new Float32Array(N);
 const rand = new Float32Array(N * 3), seed = new Float32Array(N);
 for (let i = 0; i < N; i++) {
   const y = Math.random() * 2 - 1, t = Math.random() * Math.PI * 2, s = Math.sqrt(1 - y * y);
@@ -542,6 +584,7 @@ for (let i = 0; i < N; i++) {
 const attr = (arr, size = 3) => { const a = new THREE.BufferAttribute(arr, size); a.setUsage(THREE.DynamicDrawUsage); return a; };
 geo.setAttribute('aPosA', attr(posA)); geo.setAttribute('aColA', attr(colA));
 geo.setAttribute('aPosB', attr(posB)); geo.setAttribute('aColB', attr(colB));
+geo.setAttribute('aLayerA', attr(layerA, 1)); geo.setAttribute('aLayerB', attr(layerB, 1));
 geo.setAttribute('aRand', attr(rand)); geo.setAttribute('aSeed', attr(seed, 1));
 geo.setDrawRange(0, N);
 
@@ -554,33 +597,59 @@ const material = new THREE.ShaderMaterial({
   uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   vertexShader: `
     attribute vec3 aPosA; attribute vec3 aColA; attribute vec3 aPosB; attribute vec3 aColB; attribute vec3 aRand; attribute float aSeed;
+    attribute float aLayerA; attribute float aLayerB;
     uniform float uMorph, uSpread, uScale, uTime, uSize, uProjFactor, uDensity;
-    varying vec3 vColor; varying float vSeed; varying float vFade;
+    varying vec3 vColor; varying float vSeed, vFade, vOrbit;
+    vec3 orbitDisk(vec3 p, float t){
+      float a = t*(.065+.008/(.13+length(p))) + .04;
+      float ca = cos(a), sa = sin(a);
+      p.xy = mat2(ca, sa, -sa, ca) * p.xy;
+      // A nearly face-on rest pose with real depth when turning edge-on.
+      ca = cos(.12); sa = sin(.12);
+      p.yz = mat2(ca, sa, -sa, ca) * p.yz;
+      return p;
+    }
     void main(){
-      vec3 p = mix(aPosA, aPosB, uMorph) + aRand * (1.4 * uMorph * (1.0-uMorph));
+      float t = uTime, s = uSpread;
+      vec3 pa = aPosA, pb = aPosB;
+      if (aLayerA < -.5) pa = orbitDisk(pa, t);
+      if (aLayerB < -.5) pb = orbitDisk(pb, t);
+      vec3 p = mix(pa, pb, uMorph) + aRand * (1.4 * uMorph * (1.0-uMorph));
       vec3 c = mix(aColA, aColB, uMorph);
-      float s = uSpread, t = uTime;
-      p += vec3(sin(t*0.8+aSeed*31.0), cos(t*0.7+aSeed*47.0), sin(t*0.9+aSeed*19.0)) * 0.01;
+      float shell = mix(float(aLayerA > .5 && aLayerA < 1.5), float(aLayerB > .5 && aLayerB < 1.5), uMorph);
+      float core = mix(float(aLayerA > 1.5), float(aLayerB > 1.5), uMorph);
+      float orbit = mix(float(abs(aLayerA) > .5), float(abs(aLayerB) > .5), uMorph);
+      vec3 normal = p;
+      float flutter = mix(1.0, .21, orbit);
+      p += vec3(sin(t*0.8+aSeed*31.0), cos(t*0.7+aSeed*47.0), sin(t*0.9+aSeed*19.0)) * .01 * flutter;
       float k = s * s;
-      p += aRand * k * 1.9 * (0.45 + 0.55 * fract(aSeed*13.7));
-      p.x += sin(t*1.3+aSeed*50.0) * s * 0.12;
-      p.y += cos(t*1.1+aSeed*70.0) * s * 0.12;
+      p += aRand * k * mix(1.9, .40, orbit) * (0.45 + 0.55 * fract(aSeed*13.7));
+      p.x += sin(t*1.3+aSeed*50.0) * s * .12 * flutter;
+      p.y += cos(t*1.1+aSeed*70.0) * s * .12 * flutter;
       p *= uScale;
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
       gl_Position = projectionMatrix * mv;
-      float v = 0.55 + 0.9 * fract(aSeed*7.31);
-      gl_PointSize = uSize * uProjFactor * v * (1.0 + s*0.25) / (-mv.z);
-      vColor = c; vSeed = aSeed; vFade = uDensity * (1.0 - 0.3 * s);
+      float limb = 0.0;
+      if (shell > .001){
+        vec3 n = normalize(mat3(modelViewMatrix) * normal + vec3(0.0, 0.0, .00001));
+        limb = pow(1.0 - abs(dot(n, normalize(-mv.xyz))), 5.0);
+        c = mix(c, vec3(1.0, .985, .76), shell * limb * .80);
+      }
+      float v = .55 + .9 * fract(aSeed*7.31);
+      float accented = mix(1.0, .95 + .46 * shell * limb + .55 * core, orbit);
+      gl_PointSize = uSize * uProjFactor * v * accented * (1.0 + s*.25) / max(.1, -mv.z);
+      vColor = c; vSeed = aSeed; vOrbit = orbit;
+      vFade = uDensity * (1.0 - .3 * s) * mix(1.0, .56 + .85 * limb, shell);
     }`,
   fragmentShader: `
     precision highp float;
     uniform vec3 uColor; uniform float uMix, uTime;
-    varying vec3 vColor; varying float vSeed, vFade;
+    varying vec3 vColor; varying float vSeed, vFade, vOrbit;
     void main(){
       vec2 uv = gl_PointCoord - 0.5; float d = length(uv) * 2.0; if (d > 1.0) discard;
-      float a = pow(1.0 - d, 1.8);
+      float a = pow(1.0 - d, mix(1.8, 1.30, vOrbit));
       float tw = 0.78 + 0.22 * sin(uTime*2.0 + vSeed*80.0);
-      vec3 col = mix(uColor, vColor, uMix);
+      vec3 col = mix(uColor, vColor, mix(uMix, smoothstep(0.0, .85, uMix), vOrbit));
       col += vec3(0.22) * (1.0-smoothstep(0.0, 0.45, d));
       gl_FragColor = vec4(col, a * tw * vFade);
     }`
@@ -591,6 +660,7 @@ group.add(points);
 
 /* ---------- 模型切换（形变动画） ---------- */
 let morphT = 1, morphActive = false, currentModel = null, particleN = N;
+let orbitFrame = 0;
 function setModel(name, instant = false) {
   const fn = PARTICLE_MODELS[name];
   if (!fn) return;
@@ -604,8 +674,12 @@ function setModel(name, instant = false) {
     const k = uniforms.uMorph.value;
     for (let i = 0; i < particleN * 3; i++) { posA[i] = posA[i] + (posB[i] - posA[i]) * k + rand[i] * k * (1-k) * 1.4; colA[i] = colA[i] + (colB[i] - colA[i]) * k; }
   }
+  // Keep a snapped orbit layer when a transition is interrupted: the same
+  // position array is reused and no second particle cloud is drawn.
+  if (uniforms.uMorph.value >= .5) layerA.set(layerB);
+  if (m.layer) layerB.set(m.layer); else layerB.fill(0);
   posB.set(m.pos); colB.set(m.col);
-  for (const k of ['aPosA', 'aColA', 'aPosB', 'aColB']) geo.attributes[k].needsUpdate = true;
+  for (const k of ['aPosA', 'aColA', 'aPosB', 'aColB', 'aLayerA', 'aLayerB']) geo.attributes[k].needsUpdate = true;
   if (currentModel && !instant) { uniforms.uMorph.value = 0; morphT = 0; morphActive = true; }
   else { uniforms.uMorph.value = 1; morphActive = false; }
   currentModel = name;
@@ -681,7 +755,7 @@ function handleHand(lm) {
 }
 
 /* ---------- 鼠标后备操作 ---------- */
-let dragging = false;
+let dragging = false, tapStart = null, lastTap = null, touchAt = -Infinity;
 const pointers = new Map();
 const pointAt = e => ({x:e.clientX,y:e.clientY});
 const pinchGap = () => {
@@ -694,13 +768,21 @@ function updateDragging() {
 }
 canvas.addEventListener('pointerdown', e => {
   if (pointers.size >= 2 || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  pointers.set(e.pointerId, pointAt(e)); g.drag = null;
+  const pos = pointAt(e);
+  if (e.pointerType === 'touch') {
+    touchAt = e.timeStamp;
+    if (pointers.size === 0) tapStart = {...pos, id:e.pointerId, at:e.timeStamp};
+    else tapStart = lastTap = null; // 捏合的两次抬指不是双击。
+  }
+  pointers.set(e.pointerId, pos); g.drag = null;
   updateDragging(); canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', e => {
   const from = pointers.get(e.pointerId);
   if (!from) return;
   const to = pointAt(e);
+  if (tapStart?.id === e.pointerId && Math.hypot(to.x-tapStart.x,to.y-tapStart.y) > 10)
+    tapStart = lastTap = null;
   const gap = pointers.size === 2 ? pinchGap() : 0;
   pointers.set(e.pointerId, to);
   if (gap) {
@@ -710,9 +792,24 @@ canvas.addEventListener('pointermove', e => {
   tgt.rotY += (to.x - from.x) * 0.006;
   tgt.rotX = clamp(tgt.rotX + (to.y - from.y) * 0.004, -1.2, 1.2);
 });
-const endPointer = e => { pointers.delete(e.pointerId); updateDragging(); };
+const endPointer = e => {
+  if (!pointers.delete(e.pointerId)) return;
+  if (e.pointerType === 'touch') {
+    touchAt = e.timeStamp;
+    const tap = tapStart;
+    tapStart = null;
+    if (e.type === 'pointerup' && tap?.id === e.pointerId && e.timeStamp-tap.at < 270 &&
+        Math.hypot(e.clientX-tap.x, e.clientY-tap.y) <= 10) {
+      if (lastTap && e.timeStamp-lastTap.at < 320 && Math.hypot(tap.x-lastTap.x, tap.y-lastTap.y) < 25) {
+        resetView();
+        lastTap = null;
+      } else lastTap = {x:tap.x, y:tap.y, at:e.timeStamp};
+    } else lastTap = null;
+  }
+  updateDragging();
+};
 ['pointerup','pointercancel','lostpointercapture'].forEach(type => canvas.addEventListener(type, endPointer));
-addEventListener('blur', () => { pointers.clear(); updateDragging(); });
+addEventListener('blur', () => { pointers.clear(); tapStart = lastTap = null; updateDragging(); });
 canvas.addEventListener('wheel', e => { e.preventDefault(); tgt.scale = clamp(tgt.scale * (e.deltaY > 0 ? 0.92 : 1.08), 0.5, 2.2); }, { passive: false });
 
 /* ---------- UI：颜色 / 大小 / 模型 ---------- */
@@ -728,7 +825,7 @@ let sizeBase = 0.012;
 $('#size').addEventListener('input', e => { sizeBase = e.target.value / 1000; uniforms.uSize.value = sizeBase * Math.sqrt(N / particleN); $('#sizeVal').textContent = (e.target.value / 10).toFixed(1); });
 $('#sens').addEventListener('input', e => { SENS.value = +e.target.value; $('#sensVal').textContent = e.target.value; });
 document.querySelectorAll('.chip').forEach(c => c.onclick = () => setModel(c.dataset.model));
-const ORDER = ['heart', 'rose', 'saturn', 'fireworks', 'earth', 'shanshui', 'epiphyllum'];
+const ORDER = ['heart', 'rose', 'saturn', 'fireworks', 'earth', 'shanshui', 'epiphyllum', 'accretion'];
 addEventListener('keydown', e => { const i = +e.key - 1; if (!e.metaKey && !e.ctrlKey && !e.altKey && i >= 0 && i < ORDER.length) setModel(ORDER[i]); });
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -744,12 +841,9 @@ addEventListener('keydown', e => {
 });
 canvas.addEventListener('pointerdown', () => toggleSettings(false));
 function resetView() { g.drag = null; Object.assign(tgt, {rotX:0, rotY:0, scale:1}); }
-canvas.addEventListener('dblclick', resetView);
-let lastTap = 0;
-canvas.addEventListener('pointerup', e => {
-  if (e.pointerType !== 'touch') return;
-  if (e.timeStamp-lastTap < 320 && lastTap) resetView();
-  lastTap = e.timeStamp;
+canvas.addEventListener('dblclick', e => {
+  // Some touch browsers also synthesize a mouse double-click after pointerup.
+  if (e.timeStamp-touchAt > 500) resetView();
 });
 if (!document.fullscreenEnabled) $('#btnFull').style.display = 'none';
 
@@ -771,7 +865,7 @@ function paintSky() {
 paintSky();
 addEventListener('resize', paintSky);
 
-const halos = ['#621632','#661931','#483023','#352360','#103c6a','#10434b','#452d62'];
+const halos = ['#621632','#661931','#483023','#352360','#103c6a','#10434b','#452d62','#081424'];
 // 以正面投影范围构图，让宽幅山水、星环和竖向花朵都能完整显示。
 function frameModel({pos}, aspect) {
   let left=Infinity, right=-Infinity, bottom=Infinity, top=-Infinity;
@@ -1301,9 +1395,14 @@ function animate() {
   cur.scale += (tgt.scale - cur.scale) * lp;
   uniforms.uSpread.value = cur.spread;
   const beat = currentModel === 'heart' ? .045 * Math.pow(Math.max(0,Math.sin(motion*4)),6) : 0;
-  uniforms.uScale.value = cur.scale * (innerHeight < 521 ? 2.35 : (innerHeight < 680 ? 1.86 : 2.12)) * (1+beat);
-  group.position.y = innerHeight < 521 ? 0 : 0.25;
-  const sway = dragging || handPresent ? 0 : .22*Math.sin(motion*.55);
+  const ref = currentModel === 'accretion' ? 1 : 0;
+  orbitFrame += (ref - orbitFrame) * (reduced.matches ? 1 : 1 - Math.exp(-dt * 6));
+  const framing = innerHeight < 521 ? 2.35 : (innerHeight < 680 ? 1.86 : 2.12);
+  const expanded = innerHeight <= 520 || camera.aspect < .9 ? 2.43 : 3.02;
+  uniforms.uScale.value = cur.scale * (framing + (expanded - framing) * orbitFrame) *
+    (1 + beat + orbitFrame * .25 * cur.spread);
+  group.position.y = innerHeight < 521 ? 0 : .25 - .10 * orbitFrame;
+  const sway = dragging || handPresent ? 0 : (.22 - .13*orbitFrame)*Math.sin(motion*.55);
   group.rotation.y += (tgt.rotY + sway - group.rotation.y) * lr;
   group.rotation.x += (tgt.rotX - group.rotation.x) * lr;
 
@@ -1311,7 +1410,8 @@ function animate() {
 }
 
 /* ---------- 启动 ---------- */
-setModel('heart');
+const entryModel = new URLSearchParams(location.search).get('scene');
+setModel(ORDER.includes(entryModel) ? entryModel : 'heart');
 animate();
 $('#loader').classList.add('hide');
 setStatus(hint, false);
