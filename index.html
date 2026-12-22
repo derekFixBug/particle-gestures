@@ -143,7 +143,7 @@
 
 <aside id="camGuide" class="glass" aria-labelledby="camTitle">
   <h2 id="camTitle">用手指转动星系</h2>
-  <p id="camHint" aria-live="polite">允许后只伸食指，左右旋转、上下俯仰。<span class="camExtra">收起食指就能换个位置继续转。</span>画面只在本机处理。</p>
+  <p id="camHint" aria-live="polite">整只手入镜，只抬食指，微弯也能拨动。<span class="camExtra">收起食指就能换个位置继续转。</span>画面只在本机处理。</p>
   <div class="actions"><button type="button" id="camAction">开启摄像头</button><button type="button" id="camSkip">先用拖动</button></div>
 </aside>
 <div hidden id="panel" class="glass">
@@ -168,7 +168,7 @@
   </div>
   <div id="help">
     <b>张合手掌</b> — 控制粒子扩散 / 聚合<br>
-    <b>只伸食指</b> — 左右旋转 · 上下俯仰；收起后可重新起手<br>
+    <b>只抬食指</b> — 左右轻拨旋转 · 上下俯仰；拇指放松，不要捏住食指<br>
     <b>单指前后推拉</b> — 拉近 / 拉远<br>
     <b>鼠标 / 触屏</b> — 拖动旋转 · 滚轮或双指缩放<br>
     <b>数字键 1–7</b> — 切换模型
@@ -623,7 +623,7 @@ const tgt = { spread: 0, scale: 1, rotX: 0, rotY: 0 };
 const cur = { spread: 0, scale: 1 };
 let handSeenAt = -Infinity;
 const g = { mode: 'none', pending: 'none', pendingN: 0, size: 0, drag: null };
-let smooth = null;
+let smooth = null, poseSmooth = null, poseSource = null;
 const SENS = { value: 7 }; // 手势灵敏度 1-10
 const smoothK = () => Math.min(1, 0.2 + 0.08 * SENS.value);
 const holdFrames = () => (SENS.value >= 8 ? 1 : SENS.value >= 4 ? 2 : 3);
@@ -631,7 +631,41 @@ const holdFrames = () => (SENS.value >= 8 ? 1 : SENS.value >= 4 ? 2 : 3);
 const statusEl = $('#status'), statusText = $('#statusText');
 function setStatus(text, active) { statusText.textContent = text; statusEl.classList.toggle('active', !!active); }
 
-function handleHand(lm) {
+// ===HAND_POSE_START===
+function classifyHandPose(L, retainingPoint = false) {
+  const d = (a, b) => Math.hypot(L[a].x-L[b].x, L[a].y-L[b].y, L[a].z-L[b].z);
+  const palm = .55*d(0,9) + .25*d(0,13) + .20*d(5,17);
+  if (!(palm > 1e-6)) return 'none';
+  const finger = m => {
+    const tip = m + 3, reach = d(m,tip);
+    const arc = d(m,m+1) + d(m+1,m+2) + d(m+2,tip);
+    return {reach:reach/palm, extension:reach/Math.max(arc, 1e-6), away:(d(0,tip)-d(0,m))/palm};
+  };
+  const idx = finger(5);
+  const others = [finger(9), finger(13), finger(17)];
+  const raised = f => f.reach > .52 && f.extension > .72 && f.away > .22;
+  const anotherUp = others.some(raised);
+  const apart = d(8,12)/palm;
+  const indexOut = idx.reach > (retainingPoint ? .40 : .48) &&
+    idx.extension > (retainingPoint ? .61 : .66) &&
+    idx.away > (retainingPoint ? .06 : .12) && apart > (retainingPoint ? .29 : .35);
+  const thumbGap = d(4,8)/palm;
+  if (!anotherUp && !indexOut && idx.reach < .53 && thumbGap < .75 && others.every(f => f.away < .19)) return 'fist';
+  // Pinching deliberately is not a rotation gesture. Use the palm-normalized
+  // 3D tip distance, so a thumb crossing the screen in front of the index is OK.
+  if (thumbGap < .25) return 'pinch';
+  if (indexOut && !anotherUp) return 'point';
+  return 'palm';
+}
+
+function pointDeadZone(palmInFrame) {
+  // A farther hand makes smaller pixel movements. Retain a small minimum
+  // jitter filter; unlike the old dead zone it does not swallow a light flick.
+  return Math.max(.0018, Math.min(.0042, palmInFrame*.023));
+}
+// ===HAND_POSE_END===
+
+function handleHand(lm, world) {
   handSeenAt = performance.now();
   // 1) 关键点指数平滑，抑制单帧抖动
   const k = smoothK();
@@ -641,28 +675,38 @@ function handleHand(lm) {
   const d = (a, b) => Math.hypot(L[a].x - L[b].x, L[a].y - L[b].y);
   const size = Math.max(d(0, 9), 0.02);
   g.size = g.size ? g.size + (size - g.size) * 0.3 : size;
-  // 2) 与手部朝向无关的伸直判断：第二关节处近似伸直（向量夹角）且指尖明显远离手腕
-  const ext = (m, p, t) => {
-    const ax = L[p].x - L[m].x, ay = L[p].y - L[m].y, bx = L[t].x - L[p].x, by = L[t].y - L[p].y;
-    const dot = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) + 1e-9);
-    return dot > 0.6 && d(t, 0) > d(m, 0) * (m === 5 ? 1.45 : 1.7);
-  };
-  const idx = ext(5, 6, 8), mid = ext(9, 10, 12), ring = ext(13, 14, 16), pk = ext(17, 18, 20);
-  const ratio = d(4, 8) / g.size; // 拇指-食指张合比例：握拳≈0.3，张开≈2.0
-  // 3) 手势判定 + 迟滞：需连续 N 帧一致才切换，避免边界抖动
-  let want = (idx && !mid && !ring && !pk) ? 'point' : (!idx && !mid && !ring && !pk && ratio < 0.8) ? 'fist' : 'palm';
-  if (g.mode === 'point' && idx && !mid && !ring) want = 'point'; // 容忍小指短暂误判
+  // 2) 用 3D 手部比例判断姿势；屏幕坐标只用来决定模型转向。
+  const valid = points => points?.length === 21 && points.every(p =>
+    Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+  const source = valid(world) ? 'world' : 'image';
+  const aspect = video.videoWidth / video.videoHeight || 1;
+  const rawPose = source === 'world' ? world :
+    lm.map(p => ({x:p.x, y:p.y/aspect, z:Number.isFinite(p.z) ? p.z : 0}));
+  if (!poseSmooth || source !== poseSource) {
+    poseSource = source;
+    poseSmooth = rawPose.map(p => ({x:p.x, y:p.y, z:p.z}));
+  } else for (let i=0; i<21; i++) {
+    const p = poseSmooth[i], v = rawPose[i];
+    p.x += (v.x-p.x)*k; p.y += (v.y-p.y)*k; p.z += (v.z-p.z)*k;
+  }
+  const ratio = d(4, 8) / g.size; // 原有手掌聚散保留屏幕张开量
+  const want = classifyHandPose(poseSmooth, g.mode === 'point');
+  // 捏合立即停止拖动，常规状态仍检查连贯性，避免单帧误差触发。
   if (want !== g.pending) { g.pending = want; g.pendingN = 1; }
-  else g.pendingN++;
+  else g.pendingN = Math.min(g.pendingN + 1, 4);
   if (g.pendingN >= holdFrames()) g.mode = want;
-  // 松手立即解除锚点，重入先定原点，避免换手位时模型跳动。
-  if (want !== 'point' || dragging) g.drag = null;
-  if (g.mode === 'point' && want === 'point' && !dragging) {
-    const x = 1 - L[8].x, y = L[8].y; // 与自拍预览同向
-    if (!g.drag) g.drag = {x, y, size: g.size, scale: tgt.scale};
+  // 首帧记录起手点，确认后一并接上快速拨动；收指或捏合立即清锚，
+  // 再次起手从新位置计，不把两次的手位差误算成转动。
+  const trackingPoint = want === 'point' && !dragging;
+  const x = 1 - (.84*L[8].x + .16*L[7].x), y = .84*L[8].y + .16*L[7].y;
+  if (!trackingPoint) g.drag = null;
+  else if (!g.drag) g.drag = {x, y, size: g.size, scale: tgt.scale};
+  if (g.mode === 'point' && trackingPoint) {
+    tgt.spread = 0;
     const a = g.drag, gain = 3.8 + 0.47 * SENS.value;
     // 滑动死区：小抖动不动，慢移的位移可积累；不在画面边缘重置角度。
-    const dragDelta = d => Math.sign(d) * Math.max(0, Math.abs(d) - 0.009);
+    const dead = pointDeadZone(g.size);
+    const dragDelta = d => Math.sign(d) * Math.max(0, Math.abs(d) - dead);
     const dx = dragDelta(x - a.x), dy = dragDelta(y - a.y);
     a.x += dx; a.y += dy;
     tgt.rotY += dx * gain;
@@ -674,9 +718,11 @@ function handleHand(lm) {
     setStatus('食指控制中 · 左右旋转 / 上下俯仰 · 收指换位', true);
   } else if (g.mode !== 'point' && g.mode !== 'none') {
     let s = clamp((ratio - 0.3) / 1.5, 0, 1);
-    if (g.mode === 'fist') s = 0;
+    if (g.mode === 'fist' || g.mode === 'pinch') s = 0;
     tgt.spread = s;
-    setStatus(g.mode === 'fist' ? '握拳 · 粒子聚合' : '手掌 · 扩散 ' + Math.round(s * 100) + '%', true);
+    const label = g.mode === 'pinch' ? '捏合 · 松开拇指后可继续拨动' :
+      g.mode === 'fist' ? '握拳 · 粒子聚合' : '手掌 · 扩散 ' + Math.round(s * 100) + '%';
+    setStatus(label, true);
   }
 }
 
@@ -1135,11 +1181,13 @@ function showGuide(title, detail, buttonLabel, busy = false) {
   action.textContent = buttonLabel; action.disabled = busy; guide.hidden = false;
 }
 function resetHand() {
-  g.mode = g.pending = 'none'; g.pendingN = 0; g.drag = null; g.size = 0; smooth = null; handSeenAt = -Infinity;
+  g.mode = g.pending = 'none'; g.pendingN = 0; g.drag = null; g.size = 0;
+  smooth = poseSmooth = poseSource = null; handSeenAt = -Infinity;
 }
 function releasePoint() {
   // 若检测结果中断，下一帧用新坐标起手，不桥接两个不同位置。
-  g.drag = null; smooth = null; g.size = 0;
+  g.drag = null; g.size = 0; smooth = poseSmooth = poseSource = null;
+  g.pending = 'none'; g.pendingN = 0;
 }
 async function startCam() {
   if (starting || camOn) return;
@@ -1180,8 +1228,8 @@ async function startCam() {
     camButton.setAttribute('aria-pressed', 'true'); camButton.classList.add('on');
     $('#previewWrap').classList.add('show');
     guide.hidden = true;
-    setStatus('只伸食指 · 左右旋转 / 上下俯仰', true);
-    toast('只伸食指，左右移动旋转、上下移动俯仰。收起食指，换个位置再继续。', 5200);
+    setStatus('只抬食指 · 左右轻拨 / 上下俯仰', true);
+    toast('整只手入镜，只抬食指轻拨，不用绷直，也不要捏住食指。收指后可以换位置。', 5200);
     const track = stream.getVideoTracks()[0];
     track?.addEventListener('ended', () => { if (session === camSession) { stopCam(); showGuide('摄像头连接已断开', '重新连接摄像头后可重试，也可以继续拖动。', '重试'); } }, {once:true});
     detectFrame = requestAnimationFrame(detectLoop);
@@ -1244,7 +1292,7 @@ function detectLoop() {
   }
   const lm = res.landmarks?.[0];
   drawPreview(lm);
-  if (lm) handleHand(lm); else releasePoint();
+  if (lm) handleHand(lm, res.worldLandmarks?.[0]); else releasePoint();
   if ((perfFrames++) % 30 === 0) updatePerfLabel();
 }
 camButton.onclick = () => (camOn || starting ? stopCam() : startCam());
@@ -1292,7 +1340,7 @@ function animate() {
 
   const handPresent = performance.now() - handSeenAt < 1000;
   if (!handPresent) {
-    if (g.mode !== 'none') { resetHand(); if (camOn) setStatus('等待手势 · 只伸食指，左右移动旋转', false); }
+    if (g.mode !== 'none') { resetHand(); if (camOn) setStatus('等待手势 · 整只手入镜，只抬食指轻拨', false); }
     if (!dragging && !reduced.matches && currentModel === 'earth') tgt.rotY += dt * 0.13;
     tgt.spread += (0 - tgt.spread) * Math.min(1, dt * 0.8);
   }
