@@ -1,7 +1,7 @@
-/vendor/three-0.160.0/*
+/models/three-0.160.0/*
   Cache-Control: public, max-age=31536000, immutable
 
-/vendor/mediapipe-0.10.14/*
+/models/mediapipe-0.10.14/*
   Cache-Control: public, max-age=31536000, immutable
 
 /models/hand_landmarker-v1.task

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>JZY Galaxy · 粒子星系</title>
-<link rel="modulepreload" href="./vendor/three-0.160.0/three.module.min.js">
+<link rel="modulepreload" href="./models/three-0.160.0/three.module.min.js">
 <style>
   :root{
     --fg:#e8ecf4; --muted:rgba(232,236,244,.62);
@@ -477,7 +477,36 @@ if (typeof module !== 'undefined') module.exports = PARTICLE_MODELS;
 </script>
 
 <script type="module">
-import * as THREE from './vendor/three-0.160.0/three.module.min.js';
+// The first-party file is the fast path. A missing asset must never leave
+// the entire scene blocked after an update or on an unreliable connection.
+const fallbackTimers = [];
+const threeName = 'three.module.min.js';
+const threeSources = [
+  `./models/three-0.160.0/${threeName}`,
+  `https://cdn.jsdelivr.net/npm/three@0.160.0/build/${threeName}`,
+  `https://unpkg.com/three@0.160.0/build/${threeName}`
+];
+let THREE;
+try {
+  THREE = await Promise.race([
+    Promise.any(threeSources.map((url, i) => i === 0 ? import(url) :
+      new Promise((resolve, reject) => {
+        fallbackTimers.push(setTimeout(() => import(url).then(resolve, reject), 1200 * i));
+      })
+    )),
+    new Promise((_, reject) => fallbackTimers.push(setTimeout(() => reject(new Error('星系加载超时')), 12000)))
+  ]);
+} catch (e) {
+  const loader = document.querySelector('#loader');
+  loader.querySelector('.spin').hidden = true;
+  loader.querySelector('p').textContent = '星系未能加载，请检查网络后重试。';
+  const retry = document.createElement('button');
+  retry.type = 'button'; retry.className = 'glass'; retry.style.padding = '8px 14px';
+  retry.textContent = '重新加载'; retry.onclick = () => location.reload(); loader.appendChild(retry);
+  throw e;
+} finally {
+  fallbackTimers.forEach(clearTimeout);
+}
 
 const N = 45000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -761,7 +790,7 @@ function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.c
 const video = $('#cam'), pv = $('#preview'), pvCtx = pv.getContext('2d');
 const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 const TASKS_VERSION = '0.10.14';
-const TASKS_LOCAL = `./vendor/mediapipe-${TASKS_VERSION}`;
+const TASKS_LOCAL = `./models/mediapipe-${TASKS_VERSION}`;
 const TASKS_CDN = [
   `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VERSION}`,
   `https://unpkg.com/@mediapipe/tasks-vision@${TASKS_VERSION}`
