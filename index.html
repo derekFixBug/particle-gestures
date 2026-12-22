@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>粒子手势 · 3D 粒子交互系统</title>
+<style>
+  :root{
+    --fg:#e8ecf4; --muted:rgba(232,236,244,.62);
+    --glass:rgba(14,18,30,.55); --line:rgba(255,255,255,.12);
+    --accent:#7ec8ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,#0d1326 0%,#05070f 60%,#020308 100%);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  canvas#scene{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+  canvas#scene.dragging{cursor:grabbing}
+  .glass{background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+  /* 顶部标题 */
+  #brand{position:fixed;top:18px;left:20px;padding:12px 16px;display:flex;flex-direction:column;gap:4px;pointer-events:none}
+  #brand h1{font-size:15px;font-weight:600;letter-spacing:.5px}
+  #brand small{font-size:11px;color:var(--muted);letter-spacing:.3px}
+  #status{position:fixed;top:18px;left:50%;transform:translateX(-50%);padding:8px 14px;font-size:12px;display:flex;align-items:center;gap:8px;white-space:nowrap;transition:opacity .3s}
+  #status .dot{width:8px;height:8px;border-radius:50%;background:#6b7385;box-shadow:0 0 0 0 rgba(126,200,255,.6);transition:background .2s}
+  #status.active .dot{background:#48e5a3;animation:pulse 1.4s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(72,229,163,.55)}100%{box-shadow:0 0 0 10px rgba(72,229,163,0)}}
+  /* 右上角按钮 */
+  #topRight{position:fixed;top:18px;right:20px;display:flex;gap:8px}
+  .iconBtn{width:40px;height:40px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--fg);transition:transform .15s,background .2s}
+  .iconBtn:hover{transform:translateY(-1px);background:rgba(30,38,58,.75)}
+  .iconBtn.on{border-color:rgba(72,229,163,.6);color:#48e5a3}
+  .iconBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  /* 右侧面板 */
+  #panel{position:fixed;right:20px;top:72px;width:228px;padding:16px;display:flex;flex-direction:column;gap:14px}
+  #panel .row{display:flex;flex-direction:column;gap:7px}
+  #panel label{font-size:11px;color:var(--muted);display:flex;justify-content:space-between;letter-spacing:.3px}
+  #panel label b{font-weight:500;color:var(--fg)}
+  input[type=range]{-webkit-appearance:none;width:100%;height:3px;border-radius:2px;background:rgba(255,255,255,.15);outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);cursor:pointer;box-shadow:0 0 0 4px rgba(126,200,255,.18);transition:box-shadow .15s}
+  input[type=range]::-webkit-slider-thumb:hover{box-shadow:0 0 0 7px rgba(126,200,255,.22)}
+  input[type=range]::-moz-range-thumb{width:14px;height:14px;border:none;border-radius:50%;background:var(--accent);cursor:pointer}
+  .colorRow{display:flex;align-items:center;gap:10px}
+  input[type=color]{-webkit-appearance:none;appearance:none;width:42px;height:28px;border:1px solid var(--line);border-radius:8px;background:transparent;cursor:pointer;padding:0}
+  input[type=color]::-webkit-color-swatch-wrapper{padding:3px}
+  input[type=color]::-webkit-color-swatch{border:none;border-radius:5px}
+  .swatches{display:flex;gap:6px;flex:1;justify-content:flex-end}
+  .swatch{width:18px;height:18px;border-radius:50%;cursor:pointer;border:1px solid rgba(255,255,255,.25);transition:transform .15s}
+  .swatch:hover{transform:scale(1.15)}
+  #help{font-size:11px;line-height:1.7;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+  #help b{color:var(--fg);font-weight:500}
+  /* 底部模型选择 */
+  #models{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;gap:4px;padding:5px}
+  .chip{padding:8px 14px;border-radius:10px;font-size:12.5px;color:var(--muted);cursor:pointer;transition:all .18s;white-space:nowrap;border:1px solid transparent;user-select:none}
+  .chip:hover{color:var(--fg);background:rgba(255,255,255,.06)}
+  .chip.active{color:#fff;background:rgba(126,200,255,.18);border-color:rgba(126,200,255,.45);box-shadow:0 0 18px rgba(126,200,255,.15)}
+  /* 摄像头预览 */
+  #previewWrap{position:fixed;left:20px;bottom:22px;width:192px;height:144px;overflow:hidden;opacity:0;transform:translateY(8px);transition:opacity .35s,transform .35s;pointer-events:none}
+  #previewWrap.show{opacity:1;transform:none}
+  #preview{width:100%;height:100%;display:block}
+  #previewWrap span{position:absolute;left:8px;bottom:6px;font-size:10px;color:rgba(255,255,255,.7);background:rgba(0,0,0,.45);padding:2px 6px;border-radius:6px}
+  /* 提示与加载 */
+  #toast{position:fixed;left:50%;bottom:88px;transform:translate(-50%,10px);padding:10px 16px;font-size:12px;opacity:0;transition:all .3s;pointer-events:none;max-width:80vw;text-align:center}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  #loader{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#05070f;z-index:10;transition:opacity .6s}
+  #loader.hide{opacity:0;pointer-events:none}
+  #loader .spin{width:36px;height:36px;border:2px solid rgba(255,255,255,.12);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite}
+  #loader p{font-size:12px;color:var(--muted);letter-spacing:1px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (max-width:760px){
+    #panel{width:200px;right:12px;top:66px;padding:12px;gap:10px}
+    #help{display:none}
+    #models{bottom:14px;max-width:96vw;overflow-x:auto}
+    #brand{top:12px;left:12px}
+    #previewWrap{display:none}
+    #status{display:none}
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="brand" class="glass">
+  <h1>粒子手势 · Particle Gestures</h1>
+  <small>Three.js × MediaPipe Hands · 45,000 粒子</small>
+</div>
+
+<div id="status" class="glass"><span class="dot"></span><span id="statusText">初始化中…</span></div>
+
+<div id="topRight">
+  <div class="iconBtn glass" id="btnCam" title="开关摄像头手势识别">
+    <svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5z"/><path d="M15 10l5-3v10l-5-3"/></svg>
+  </div>
+  <div class="iconBtn glass" id="btnFull" title="全屏">
+    <svg viewBox="0 0 24 24" id="fsIcon"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  </div>
+</div>
+
+<div id="panel" class="glass">
+  <div class="row">
+    <label>粒子颜色</label>
+    <div class="colorRow">
+      <input type="color" id="color" value="#7ec8ff">
+      <div class="swatches" id="swatches"></div>
+    </div>
+  </div>
+  <div class="row">
+    <label>模型原色保留 <b id="mixVal">80%</b></label>
+    <input type="range" id="mix" min="0" max="100" value="80">
+  </div>
+  <div class="row">
+    <label>粒子大小 <b id="sizeVal">1.2</b></label>
+    <input type="range" id="size" min="4" max="30" value="12">
+  </div>
+  <div class="row">
+    <label>手势灵敏度 <b id="sensVal">7</b></label>
+    <input type="range" id="sens" min="1" max="10" value="7">
+  </div>
+  <div id="help">
+    <b>🖐 张合手掌</b> — 控制粒子扩散 / 聚合<br>
+    <b>☝ 单指左右摇摆</b> — 旋转模型<br>
+    <b>☝ 单指前后推拉</b> — 拉近 / 拉远<br>
+    <b>🐭 鼠标</b> — 拖拽旋转 · 滚轮缩放<br>
+    <b>⌨ 数字键 1–7</b> — 切换模型
+  </div>
+</div>
+
+<div id="models" class="glass">
+  <div class="chip active" data-model="heart">爱心</div>
+  <div class="chip" data-model="rose">花朵</div>
+  <div class="chip" data-model="saturn">土星</div>
+  <div class="chip" data-model="fireworks">烟花</div>
+  <div class="chip" data-model="earth">地球</div>
+  <div class="chip" data-model="shanshui">千里江山</div>
+  <div class="chip" data-model="epiphyllum">昙花</div>
+</div>
+
+<div id="previewWrap" class="glass"><canvas id="preview" width="192" height="144"></canvas><span>手势预览</span></div>
+<div id="toast" class="glass"></div>
+
+<div id="loader"><div class="spin"></div><p>正在生成粒子…</p></div>
+<video id="cam" playsinline muted style="display:none"></video>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+<script>
+// ===MODEL_START===
+const PARTICLE_MODELS = (() => {
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const hsv = (h, s, v) => {
+    const f = (n) => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+    return [f(5), f(3), f(1)];
+  };
+  const rng = (seed) => { let s = seed >>> 0; return () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
+  const TAU = Math.PI * 2;
+
+  function alloc(N) {
+    return { N, i: 0, pos: new Float32Array(N * 3), col: new Float32Array(N * 3) };
+  }
+  function add(b, x, y, z, c, br = 1) {
+    if (b.i >= b.N) return;
+    const k = b.i * 3;
+    b.pos[k] = x; b.pos[k + 1] = y; b.pos[k + 2] = z;
+    b.col[k] = c[0] * br; b.col[k + 1] = c[1] * br; b.col[k + 2] = c[2] * br;
+    b.i++;
+  }
+  function done(b) {
+    while (b.i < b.N) { const s = (Math.random() * Math.max(b.i, 1)) | 0, k = b.i * 3; b.pos[k] = b.pos[s * 3]; b.pos[k + 1] = b.pos[s * 3 + 1]; b.pos[k + 2] = b.pos[s * 3 + 2]; b.col[k] = b.col[s * 3]; b.col[k + 1] = b.col[s * 3 + 1]; b.col[k + 2] = b.col[s * 3 + 2]; b.i++; }
+    return { pos: b.pos, col: b.col };
+  }
+
+  /* ---------- 爱心：Taubin 隐式曲面，牛顿迭代贴到表面 ---------- */
+  function heart(N) {
+    const r = rng(7), b = alloc(N);
+    const f = (x, y, z) => { const a = x * x + 2.25 * y * y + z * z - 1; return a * a * a - x * x * z * z * z - 0.1125 * y * y * z * z * z; };
+    const grad = (x, y, z) => { const h = 0.004; return [(f(x + h, y, z) - f(x - h, y, z)) / (2 * h), (f(x, y + h, z) - f(x, y - h, z)) / (2 * h), (f(x, y, z + h) - f(x, y, z - h)) / (2 * h)]; };
+    const S = 0.62;
+    while (b.i < b.N) {
+      const x = (r() * 2 - 1) * 1.4, y = (r() * 2 - 1) * 1.4, z = (r() * 2 - 1) * 1.4;
+      if (f(x, y, z) >= 0) continue;
+      let px = x, py = y, pz = z;
+      const surface = r() < 0.86;
+      if (surface) {
+        for (let k = 0; k < 3; k++) {
+          const fv = f(px, py, pz), g = grad(px, py, pz);
+          const g2 = g[0] * g[0] + g[1] * g[1] + g[2] * g[2] || 1e-6;
+          px -= fv * g[0] / g2; py -= fv * g[1] / g2; pz -= fv * g[2] / g2;
+        }
+        const g = grad(px, py, pz), gl = Math.hypot(g[0], g[1], g[2]) || 1, j = (r() - 0.5) * 0.07;
+        if (Math.abs(px) > 1.3 || Math.abs(py) > 1.3 || Math.abs(pz) > 1.3 || Math.abs(f(px, py, pz)) > 0.02) continue;
+        px += g[0] / gl * j; py += g[1] / gl * j; pz += g[2] / gl * j;
+      }
+      const t = clamp((pz + 1.1) / 2.2, 0, 1);
+      let c = mix([0.80, 0.04, 0.16], [1.0, 0.52, 0.64], t * t * 0.9 + r() * 0.15);
+      if (!surface) c = mix(c, [0.45, 0.0, 0.08], 0.55);
+      add(b, px * S * 1.3, pz * S + 0.05, py * S * 0.85, c, surface ? 1 : 0.55);
+    }
+    return done(b);
+  }
+
+  /* ---------- 通用花朵：多层花瓣 + 花心 + 雄蕊 + 花茎 ---------- */
+  function flower(N, o) {
+    const r = rng(o.seed), b = alloc(N);
+    const area = o.layers.reduce((s, L) => s + L.n * L.len * L.width, 0);
+    const stemN = o.stem ? Math.floor(N * (o.stem.frac ?? 0.05)) : 0;
+    const centerN = Math.floor(N * o.center);
+    const stamN = o.stamens ? Math.floor(N * o.stamens.count) : 0;
+    const petalN = N - stemN - centerN - stamN;
+    for (const L of o.layers) {
+      const cnt = Math.floor(petalN * L.n * L.len * L.width / area);
+      for (let c = 0; c < L.n; c++) {
+        const ang = TAU * c / L.n + (r() - 0.5) * 0.18;
+        const ca = Math.cos(ang), sa = Math.sin(ang), ct = Math.cos(L.tilt), st = Math.sin(L.tilt);
+        for (let k = 0, n = Math.floor(cnt / L.n); k < n; k++) {
+          let u; do { u = r(); } while (r() > Math.sin(Math.PI * Math.pow(u, 0.9)));
+          const v = r() * 2 - 1, w = Math.sin(Math.PI * Math.pow(u, 0.9));
+          const px = v * L.width * w, pz = (L.r0 ?? 0.1) + u * L.len, py = v * v * L.cup * w + L.bend * u * u;
+          const y1 = pz * st + py * ct, z1 = pz * ct - py * st;
+          const j = 0.012;
+          const col = mix(L.c1, L.c2, clamp(u * 0.8 + r() * 0.3, 0, 1));
+          add(b, px * ca + z1 * sa + (r() - 0.5) * j, y1 + (r() - 0.5) * j, -px * sa + z1 * ca + (r() - 0.5) * j, col, 0.8 + 0.2 * r());
+        }
+      }
+    }
+    // 花心
+    for (let k = 0; k < centerN; k++) {
+      const th = r() * TAU, ph = Math.acos(1 - r()), rad = 0.09 * Math.cbrt(r());
+      add(b, rad * Math.sin(ph) * Math.cos(th) * 1.3, rad * Math.cos(ph) * 0.8 + 0.05, rad * Math.sin(ph) * Math.sin(th) * 1.3, o.centerColor, 0.45 + 0.2 * r());
+    }
+    // 雄蕊
+    if (o.stamens) {
+      const S = o.stamens;
+      for (let k = 0; k < stamN; k++) {
+        const ray = Math.floor(k / stamN * S.rays), a = TAU * ray / S.rays + (r() - 0.5) * 0.08;
+        const e = S.elev + (ray % 2 ? 0.25 : -0.1) + (r() - 0.5) * 0.1, l = S.len * (0.6 + 0.4 * r()) * (0.35 + 0.65 * r());
+        const ce = Math.cos(e);
+        add(b, Math.cos(a) * ce * l, Math.sin(e) * l + 0.05, Math.sin(a) * ce * l, r() < 0.15 ? [1, 0.85, 0.3] : S.color, 0.7 + 0.5 * r());
+      }
+    }
+    // 花茎
+    for (let k = 0; k < stemN; k++) {
+      const t = r(), th = r() * TAU, rad = 0.035 * Math.sqrt(r());
+      const cx = o.stem.bow * Math.sin(t * 1.6), cy = -0.1 - o.stem.len * t, cz = o.stem.lean * t * t;
+      add(b, cx + Math.cos(th) * rad, cy + (r() - 0.5) * 0.01, cz + Math.sin(th) * rad, mix([0.2, 0.5, 0.25], [0.35, 0.7, 0.35], r()), 0.6 + 0.4 * r());
+    }
+    let out = done(b);
+    if (o.transform) out = o.transform(out);
+    return out;
+  }
+
+  function rose(N) {
+    return flower(N, {
+      seed: 3, center: 0.04, centerColor: [0.95, 0.7, 0.25],
+      stem: { frac: 0.05, bow: 0.12, len: 1.25, lean: 0.15 },
+      layers: [
+        { n: 8, tilt: 0.15, len: 1.15, width: 0.55, cup: 0.50, bend: 0.30, r0: 0.14, c1: [0.98, 0.42, 0.52], c2: [0.65, 0.03, 0.14] },
+        { n: 7, tilt: 0.45, len: 0.95, width: 0.50, cup: 0.45, bend: 0.15, r0: 0.12, c1: [1.00, 0.52, 0.60], c2: [0.78, 0.06, 0.20] },
+        { n: 6, tilt: 0.80, len: 0.75, width: 0.42, cup: 0.40, bend: 0.10, r0: 0.10, c1: [1.00, 0.60, 0.66], c2: [0.88, 0.12, 0.28] },
+        { n: 5, tilt: 1.15, len: 0.55, width: 0.34, cup: 0.30, bend: 0.06, r0: 0.08, c1: [1.00, 0.66, 0.68], c2: [0.95, 0.25, 0.40] },
+        { n: 4, tilt: 1.45, len: 0.38, width: 0.22, cup: 0.20, bend: 0.03, r0: 0.05, c1: [1.00, 0.72, 0.72], c2: [1.00, 0.45, 0.55] }
+      ],
+      transform: (o) => {
+        const a = 0.55, ca = Math.cos(a), sa = Math.sin(a);
+        for (let i = 0; i < o.pos.length; i += 3) {
+          const y = o.pos[i + 1], z = o.pos[i + 2];
+          o.pos[i + 1] = y * ca - z * sa + 0.55; o.pos[i + 2] = y * sa + z * ca;
+        }
+        return o;
+      }
+    });
+  }
+
+  function epiphyllum(N) {
+    return flower(N, {
+      seed: 19, center: 0.02, centerColor: [0.98, 0.95, 0.7],
+      stamens: { count: 0.07, rays: 48, len: 0.55, elev: 0.45, color: [1.0, 0.93, 0.55] },
+      stem: { frac: 0.05, bow: 0.05, len: 1.1, lean: 0.6 },
+      layers: [
+        { n: 18, tilt: 0.22, len: 1.30, width: 0.15, cup: 0.12, bend: 0.12, c1: [0.96, 0.97, 1.0], c2: [0.80, 0.88, 0.96] },
+        { n: 14, tilt: 0.55, len: 1.08, width: 0.17, cup: 0.15, bend: 0.10, c1: [1.0, 1.0, 0.98], c2: [0.90, 0.94, 0.88] },
+        { n: 10, tilt: 0.92, len: 0.82, width: 0.19, cup: 0.18, bend: 0.08, c1: [1.0, 0.99, 0.9], c2: [0.98, 0.96, 0.78] }
+      ],
+      transform: (o) => {
+        const a = 0.62, ca = Math.cos(a), sa = Math.sin(a);
+        for (let i = 0; i < o.pos.length; i += 3) {
+          const y = o.pos[i + 1], z = o.pos[i + 2];
+          o.pos[i + 1] = y * ca - z * sa + 0.15; o.pos[i + 2] = y * sa + z * ca;
+        }
+        return o;
+      }
+    });
+  }
+
+  /* ---------- 土星：条纹球体 + 卡西尼缝光环 ---------- */
+  function saturn(N) {
+    const r = rng(11), b = alloc(N);
+    const tilt = 0.47, ct = Math.cos(tilt), st = Math.sin(tilt), ax = 0.85, cx = Math.cos(ax), sx = Math.sin(ax);
+    const rot = (x, y, z) => {
+      const X = x * ct - y * st, Y = x * st + y * ct;
+      return [X, Y * cx - z * sx, Y * sx + z * cx];
+    };
+    const sphN = Math.floor(N * 0.72), ringN = Math.floor(N * 0.26);
+    const band = (lat) => 0.5 + 0.5 * Math.sin(lat * 9 + Math.sin(lat * 21) * 0.8 + Math.sin(lat * 3.1) * 1.2);
+    for (let k = 0; k < sphN; k++) {
+      const y = r() * 2 - 1, th = r() * TAU, s = Math.sqrt(1 - y * y), rad = 0.985 + r() * 0.015;
+      const x = s * Math.cos(th) * rad, z = s * Math.sin(th) * rad, yy = y * rad;
+      let c = mix([0.95, 0.84, 0.60], [0.70, 0.54, 0.34], band(y));
+      if (Math.abs(y) > 0.88) c = mix(c, [0.55, 0.62, 0.72], 0.5);
+      const p = rot(x, yy, z);
+      add(b, p[0], p[1], p[2], c, 0.75 + 0.25 * r());
+    }
+    const w = (q) => q < 1.42 ? 0.35 : q < 1.92 ? 1.0 : q < 2.02 ? 0.12 : 0.8 - (q - 2.02) * 0.6;
+    for (let k = 0; k < ringN; k++) {
+      let q; do { q = 1.22 + r() * 1.12; } while (r() > w(q));
+      const th = r() * TAU, y = (r() - 0.5) * 0.018;
+      const n = 0.5 + 0.5 * Math.sin(q * 47 + Math.sin(q * 13) * 2);
+      const c = mix([0.92, 0.86, 0.72], [0.58, 0.55, 0.52], n * 0.8);
+      const p = rot(Math.cos(th) * q, y, Math.sin(th) * q);
+      add(b, p[0], p[1], p[2], c, 0.6 + 0.5 * n);
+    }
+    return done(b);
+  }
+
+  /* ---------- 烟花：多组绽放 + 上升轨迹 ---------- */
+  function fireworks(N) {
+    const r = rng(5), b = alloc(N);
+    const B = [
+      { c: [0.0, 0.75, 0.0], R: 1.15, h: 0.02 }, { c: [-1.55, 0.05, -0.3], R: 0.9, h: 0.55 },
+      { c: [1.6, 0.25, 0.2], R: 0.95, h: 0.12 }, { c: [-0.75, 1.6, 0.3], R: 0.75, h: 0.80 },
+      { c: [0.85, -0.55, -0.5], R: 0.8, h: 0.35 }, { c: [-0.35, -0.95, 0.6], R: 0.6, h: 0.95 }
+    ];
+    B.forEach(x => { x.rays = []; for (let i = 0; i < 38; i++) { const y = r() * 2 - 1, t = r() * TAU, s = Math.sqrt(1 - y * y); x.rays.push([s * Math.cos(t), y, s * Math.sin(t)]); } });
+    const trailN = Math.floor(N * 0.12);
+    for (let k = 0; k < trailN; k++) {
+      const x = B[k % B.length], t = r();
+      add(b, x.c[0] * (0.85 + t * 0.15) + (r() - 0.5) * 0.03, -1.95 + (x.c[1] + 1.95) * t, x.c[2] * t + (r() - 0.5) * 0.03, [1.0, 0.78, 0.4], 0.25 + 0.5 * t);
+    }
+    while (b.i < b.N) {
+      const x = B[Math.floor(r() * B.length)], d = x.rays[Math.floor(r() * 38)];
+      const dist = x.R * (0.18 + 0.82 * Math.sqrt(r())), j = 0.07;
+      const white = r() < 0.08, q = dist / x.R;
+      const c = white ? [1, 1, 1] : hsv(x.h + (r() - 0.5) * 0.03, 0.85, 1);
+      add(b, x.c[0] + (d[0] + (r() - 0.5) * j) * dist, x.c[1] + (d[1] + (r() - 0.5) * j) * dist - q * q * 0.15, x.c[2] + (d[2] + (r() - 0.5) * j) * dist, c, 0.35 + 0.65 * q * q);
+    }
+    const out = done(b);
+    for (let i = 0; i < out.pos.length; i++) out.pos[i] *= 0.8;
+    return out;
+  }
+
+  /* ---------- 地球：大陆掩膜 + 海洋 + 云层 + 大气辉光 ---------- */
+  const LAND = [[-100, 50, 32, 14], [-112, 66, 25, 10], [-152, 65, 12, 7], [-102, 23, 9, 8], [-42, 72, 11, 7],
+    [-60, -8, 15, 16], [-68, -33, 7, 12],
+    [5, 8, 28, 14], [30, -12, 12, 16], [47, -19, 2.5, 6],
+    [22, 50, 22, 9], [42, 58, 22, 7], [-4, 40, 6, 4], [16, 63, 6, 6],
+    [90, 52, 42, 13], [103, 33, 24, 11], [78, 21, 10, 10], [105, 12, 7, 8], [45, 23, 10, 8], [62, 45, 16, 7], [138, 37, 3, 8], [115, -3, 20, 4],
+    [134, -25, 14, 9]];
+  const isLand = (lon, lat) => {
+    if (lat < -70) return true;
+    for (const e of LAND) { const dx = (lon - e[0]) / e[2], dy = (lat - e[1]) / e[3]; if (dx * dx + dy * dy < 1) return true; }
+    return false;
+  };
+  function earth(N) {
+    const r = rng(31), b = alloc(N);
+    const surfN = Math.floor(N * 0.84), cloudN = Math.floor(N * 0.07);
+    const R = 1.05, rotY = -0.35;
+    for (let k = 0; k < surfN; k++) {
+      const y = r() * 2 - 1, th = r() * TAU, s = Math.sqrt(1 - y * y), rad = R * (0.995 + r() * 0.006);
+      const lat = Math.asin(y) * 180 / Math.PI, lon = ((th * 180 / Math.PI + 180) % 360) - 180;
+      let c, br = 1;
+      if (Math.abs(lat) > 74) c = [0.92, 0.96, 1.0];
+      else if (isLand(lon, lat)) {
+        const n = 0.5 + 0.5 * Math.sin(lon * 0.11 + Math.sin(lat * 0.17) * 2) * Math.cos(lat * 0.13);
+        c = mix([0.25, 0.68, 0.3], [0.88, 0.72, 0.42], n * (Math.abs(lat) < 25 ? 0.3 : 0.85));
+      } else c = mix([0.04, 0.16, 0.55], [0.08, 0.3, 0.8], 0.5 + 0.5 * Math.sin(lat * 0.05));
+      const l = lon * Math.PI / 180 + rotY;
+      add(b, Math.sin(l) * s * rad, y * rad, Math.cos(l) * s * rad, c, br);
+    }
+    for (let k = 0; k < cloudN; k++) {
+      const y = r() * 2 - 1, th = r() * TAU, s = Math.sqrt(1 - y * y), rad = R * 1.025;
+      add(b, s * Math.cos(th) * rad, y * rad, s * Math.sin(th) * rad, [1, 1, 1], 0.25 + 0.2 * r());
+    }
+    while (b.i < b.N) { // 大气辉光
+      const y = r() * 2 - 1, th = r() * TAU, s = Math.sqrt(1 - y * y), rad = R * (1.06 + r() * r() * 0.1);
+      add(b, s * Math.cos(th) * rad, y * rad, s * Math.sin(th) * rad, [0.45, 0.7, 1.0], 0.35 * (1 - (rad / R - 1.06) / 0.1) + 0.05);
+    }
+    return done(b);
+  }
+
+  /* ---------- 千里江山：三层青绿山水浮雕 + 江水 + 云雾 ---------- */
+  function shanshui(N) {
+    const r = rng(21), b = alloc(N);
+    const L = [
+      { z: 0.55, h: 0.78, n: 7, cLow: [0.82, 0.74, 0.52], cMid: [0.30, 0.66, 0.48], cHigh: [0.42, 0.68, 0.86] },
+      { z: 0.05, h: 1.08, n: 8, cLow: [0.74, 0.70, 0.50], cMid: [0.30, 0.60, 0.58], cHigh: [0.36, 0.60, 0.84] },
+      { z: -0.5, h: 1.42, n: 7, cLow: [0.62, 0.64, 0.66], cMid: [0.32, 0.54, 0.68], cHigh: [0.34, 0.52, 0.80] }
+    ];
+    for (const l of L) {
+      l.pk = [];
+      for (let k = 0; k < l.n; k++) l.pk.push({ c: -2.4 + 4.8 * (k + r() * 0.9) / l.n, a: 0.55 + r() * 0.45, w: 0.2 + r() * 0.3 });
+      let mx = 0;
+      const gauss = (x) => l.pk.reduce((s, p) => { const d = (x - p.c) / p.w; return s + p.a * Math.exp(-d * d); }, 0);
+      let peak = 0;
+      for (let x = -2.7; x <= 2.7; x += 0.05) peak = Math.max(peak, gauss(x));
+      l.ridge = (x) => gauss(x) / peak;
+    }
+    const riverN = Math.floor(N * 0.10), mistN = Math.floor(N * 0.06), rest = b.N - riverN - mistN, per = Math.floor(rest / 3);
+    for (const l of L) {
+      for (let k = 0; k < per; k++) {
+        const x = r() * 5.6 - 2.8, rd = l.ridge(x), vol = r() < 0.22;
+        let y, c, br;
+        if (vol) { y = -0.95 + r() * (rd * l.h + 0.95); c = mix(l.cLow, [0.08, 0.18, 0.2], 0.5); br = 0.45; }
+        else {
+          y = rd * l.h - 0.2 + r() * 0.07;
+          c = rd < 0.6 ? mix(l.cLow, l.cMid, rd / 0.6) : mix(l.cMid, l.cHigh, (rd - 0.6) / 0.4);
+          br = 0.75 + 0.25 * r();
+        }
+        const z = l.z + (r() - 0.5) * 0.34;
+        add(b, x * 0.86, (y - 0.2) * 0.86, z, c, br);
+      }
+    }
+    for (let k = 0; k < riverN; k++) {
+      const boat = r() < 0.015;
+      add(b, (r() * 5.6 - 2.8) * 0.86, (-1.0 + r() * 0.18 - 0.2) * 0.86, -0.85 + r() * 1.4, boat ? [0.95, 0.75, 0.3] : [0.72, 0.84, 0.95], boat ? 1 : 0.35 + 0.5 * r());
+    }
+    for (let k = 0; k < mistN; k++) add(b, (r() * 5.6 - 2.8) * 0.86, (-0.55 + r() * 0.9 - 0.2) * 0.86, -0.9 + r() * 1.8, [0.9, 0.95, 1.0], 0.14 + 0.12 * r());
+    return done(b);
+  }
+
+  return { heart, rose, saturn, fireworks, earth, shanshui, epiphyllum };
+})();
+// ===MODEL_END===
+if (typeof module !== 'undefined') module.exports = PARTICLE_MODELS;
+</script>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const N = 45000;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const $ = (s) => document.querySelector(s);
+
+/* ---------- 渲染器 / 场景 ---------- */
+const canvas = $('#scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 0, 4.6);
+const group = new THREE.Group();
+scene.add(group);
+
+/* ---------- 粒子几何 ---------- */
+const geo = new THREE.BufferGeometry();
+const posA = new Float32Array(N * 3), colA = new Float32Array(N * 3);
+const posB = new Float32Array(N * 3), colB = new Float32Array(N * 3);
+const rand = new Float32Array(N * 3), seed = new Float32Array(N);
+for (let i = 0; i < N; i++) {
+  const y = Math.random() * 2 - 1, t = Math.random() * Math.PI * 2, s = Math.sqrt(1 - y * y);
+  rand[i * 3] = s * Math.cos(t); rand[i * 3 + 1] = y; rand[i * 3 + 2] = s * Math.sin(t);
+  seed[i] = Math.random();
+}
+const attr = (arr, size = 3) => { const a = new THREE.BufferAttribute(arr, size); a.setUsage(THREE.DynamicDrawUsage); return a; };
+geo.setAttribute('aPosA', attr(posA)); geo.setAttribute('aColA', attr(colA));
+geo.setAttribute('aPosB', attr(posB)); geo.setAttribute('aColB', attr(colB));
+geo.setAttribute('aRand', attr(rand)); geo.setAttribute('aSeed', attr(seed, 1));
+geo.setDrawRange(0, N);
+
+const uniforms = {
+  uMorph: { value: 1 }, uSpread: { value: 0 }, uScale: { value: 1 }, uTime: { value: 0 },
+  uSize: { value: 0.012 }, uProjFactor: { value: 1 },
+  uColor: { value: new THREE.Color(0.494, 0.784, 1.0) }, uMix: { value: 0.8 }
+};
+const material = new THREE.ShaderMaterial({
+  uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: `
+    attribute vec3 aPosA; attribute vec3 aColA; attribute vec3 aPosB; attribute vec3 aColB; attribute vec3 aRand; attribute float aSeed;
+    uniform float uMorph, uSpread, uScale, uTime, uSize, uProjFactor;
+    varying vec3 vColor; varying float vSeed; varying float vFade;
+    void main(){
+      vec3 p = mix(aPosA, aPosB, uMorph);
+      vec3 c = mix(aColA, aColB, uMorph);
+      float s = uSpread, t = uTime;
+      p += vec3(sin(t*0.8+aSeed*31.0), cos(t*0.7+aSeed*47.0), sin(t*0.9+aSeed*19.0)) * 0.01;
+      float k = s * s;
+      p += aRand * k * 1.9 * (0.45 + 0.55 * fract(aSeed*13.7));
+      p.x += sin(t*1.3+aSeed*50.0) * s * 0.12;
+      p.y += cos(t*1.1+aSeed*70.0) * s * 0.12;
+      p *= uScale;
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      gl_Position = projectionMatrix * mv;
+      float v = 0.55 + 0.9 * fract(aSeed*7.31);
+      gl_PointSize = uSize * uProjFactor * v * (1.0 + s*0.25) / (-mv.z);
+      vColor = c; vSeed = aSeed; vFade = 1.0 - 0.3 * s;
+    }`,
+  fragmentShader: `
+    precision highp float;
+    uniform vec3 uColor; uniform float uMix, uTime;
+    varying vec3 vColor; varying float vSeed, vFade;
+    void main(){
+      vec2 uv = gl_PointCoord - 0.5; float d = length(uv) * 2.0; if (d > 1.0) discard;
+      float a = pow(1.0 - d, 1.8);
+      float tw = 0.78 + 0.22 * sin(uTime*2.0 + vSeed*80.0);
+      vec3 col = mix(uColor, vColor, uMix);
+      col += vec3(0.22) * smoothstep(0.45, 0.0, d);
+      gl_FragColor = vec4(col, a * tw * vFade);
+    }`
+});
+const points = new THREE.Points(geo, material);
+points.frustumCulled = false;
+group.add(points);
+
+/* ---------- 模型切换（形变动画） ---------- */
+let morphT = 1, morphActive = false, currentModel = null;
+function setModel(name) {
+  const fn = PARTICLE_MODELS[name];
+  if (!fn) return;
+  const t0 = performance.now();
+  const m = fn(N);
+  if (currentModel) {
+    const k = uniforms.uMorph.value;
+    for (let i = 0; i < N * 3; i++) { posA[i] = posA[i] + (posB[i] - posA[i]) * k; colA[i] = colA[i] + (colB[i] - colA[i]) * k; }
+  }
+  posB.set(m.pos); colB.set(m.col);
+  for (const k of ['aPosA', 'aColA', 'aPosB', 'aColB']) geo.attributes[k].needsUpdate = true;
+  if (currentModel) { uniforms.uMorph.value = 0; morphT = 0; morphActive = true; }
+  else { uniforms.uMorph.value = 1; morphActive = false; }
+  currentModel = name;
+  document.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.model === name));
+  console.log(`[model] ${name} generated in ${(performance.now() - t0).toFixed(0)}ms`);
+}
+
+/* ---------- 交互状态 ---------- */
+const tgt = { spread: 0, scale: 1, rotX: 0, rotY: 0 };
+const cur = { spread: 0, scale: 1 };
+let handSeenAt = 0;
+const g = { mode: 'none', pending: 'none', pendingN: 0, lastX: 0, lastY: 0, refSize: 0, refScale: 1, size: 0 };
+let smooth = null;
+const SENS = { value: 7 }; // 手势灵敏度 1-10
+const smoothK = () => Math.min(1, 0.2 + 0.08 * SENS.value);
+const holdFrames = () => (SENS.value >= 8 ? 1 : SENS.value >= 4 ? 2 : 3);
+
+const statusEl = $('#status'), statusText = $('#statusText');
+function setStatus(text, active) { statusText.textContent = text; statusEl.classList.toggle('active', !!active); }
+
+function handleHand(lm) {
+  handSeenAt = performance.now();
+  // 1) 关键点指数平滑，抑制单帧抖动
+  const k = smoothK();
+  if (!smooth) smooth = lm.map(p => ({ x: p.x, y: p.y }));
+  else for (let i = 0; i < 21; i++) { smooth[i].x += (lm[i].x - smooth[i].x) * k; smooth[i].y += (lm[i].y - smooth[i].y) * k; }
+  const L = smooth;
+  const d = (a, b) => Math.hypot(L[a].x - L[b].x, L[a].y - L[b].y);
+  const size = Math.max(d(0, 9), 0.02);
+  g.size = g.size ? g.size + (size - g.size) * 0.3 : size;
+  // 2) 与手部朝向无关的伸直判断：指尖到指根距离 / 第二关节到指根距离
+  const ext = (m, p, t) => d(t, m) > d(p, m) * 1.4;
+  const idx = ext(5, 6, 8), mid = ext(9, 10, 12), ring = ext(13, 14, 16), pk = ext(17, 18, 20);
+  const thumbOut = d(4, 17) > g.size * 0.95;
+  const ratio = d(4, 8) / g.size;
+  // 3) 手势判定 + 迟滞：需连续 N 帧一致才切换，避免边界抖动
+  let want = (idx && !mid && !ring && !pk) ? 'point' : (!idx && !mid && !ring && !pk && !thumbOut) ? 'fist' : 'palm';
+  if (g.mode === 'point' && idx && !mid && !ring) want = 'point'; // 单指模式下容忍无名指/小指误判
+  if (want !== g.pending) { g.pending = want; g.pendingN = 0; }
+  else if (++g.pendingN >= holdFrames() && g.mode !== want) {
+    g.mode = want;
+    if (want === 'point') { g.refSize = g.size; g.refScale = tgt.scale; g.lastX = 1 - L[8].x; g.lastY = L[8].y; }
+  }
+  const mx = 1 - L[8].x, my = L[8].y;
+  if (g.mode === 'point') {
+    const rot = 3 + 0.6 * SENS.value;
+    tgt.rotY += (mx - g.lastX) * rot;
+    tgt.rotX = clamp(tgt.rotX + (my - g.lastY) * rot * 0.6, -1.2, 1.2);
+    g.lastX = mx; g.lastY = my;
+    tgt.scale = clamp(g.refScale * Math.pow(g.refSize / Math.max(g.size, 0.01), 1.6), 0.5, 2.2);
+    setStatus('☝ 单指 · 摇摆旋转 / 推拉缩放 ' + tgt.scale.toFixed(2) + '×', true);
+  } else {
+    let s = clamp((ratio - 0.18) / 0.8, 0, 1);
+    if (g.mode === 'fist') s = 0;
+    tgt.spread = s;
+    setStatus(g.mode === 'fist' ? '✊ 握拳 · 粒子聚合' : '🖐 手掌 · 扩散 ' + Math.round(s * 100) + '%', true);
+  }
+}
+
+/* ---------- 鼠标后备操作 ---------- */
+let dragging = false, px = 0, py = 0;
+canvas.addEventListener('pointerdown', e => { dragging = true; px = e.clientX; py = e.clientY; canvas.classList.add('dragging'); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  tgt.rotY += (e.clientX - px) * 0.006; tgt.rotX = clamp(tgt.rotX + (e.clientY - py) * 0.004, -1.2, 1.2);
+  px = e.clientX; py = e.clientY;
+});
+canvas.addEventListener('pointerup', () => { dragging = false; canvas.classList.remove('dragging'); });
+canvas.addEventListener('wheel', e => { e.preventDefault(); tgt.scale = clamp(tgt.scale * (e.deltaY > 0 ? 0.92 : 1.08), 0.5, 2.2); }, { passive: false });
+
+/* ---------- UI：颜色 / 大小 / 模型 ---------- */
+const hexToRgb = (hex) => [parseInt(hex.slice(1, 3), 16) / 255, parseInt(hex.slice(3, 5), 16) / 255, parseInt(hex.slice(5, 7), 16) / 255];
+$('#color').addEventListener('input', e => uniforms.uColor.value.set(...hexToRgb(e.target.value)));
+['#7ec8ff', '#ff6b8a', '#ffd166', '#7dffa8', '#c792ff', '#ffffff'].forEach(h => {
+  const s = document.createElement('div'); s.className = 'swatch'; s.style.background = h; s.title = h;
+  s.onclick = () => { $('#color').value = h; uniforms.uColor.value.set(...hexToRgb(h)); };
+  $('#swatches').appendChild(s);
+});
+$('#mix').addEventListener('input', e => { uniforms.uMix.value = e.target.value / 100; $('#mixVal').textContent = e.target.value + '%'; });
+$('#size').addEventListener('input', e => { uniforms.uSize.value = e.target.value / 1000; $('#sizeVal').textContent = (e.target.value / 10).toFixed(1); });
+$('#sens').addEventListener('input', e => { SENS.value = +e.target.value; $('#sensVal').textContent = e.target.value; });
+document.querySelectorAll('.chip').forEach(c => c.onclick = () => setModel(c.dataset.model));
+const ORDER = ['heart', 'rose', 'saturn', 'fireworks', 'earth', 'shanshui', 'epiphyllum'];
+addEventListener('keydown', e => { const i = +e.key - 1; if (i >= 0 && i < ORDER.length) setModel(ORDER[i]); });
+
+/* ---------- 全屏 ---------- */
+const fsIcon = $('#fsIcon');
+$('#btnFull').onclick = () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+  else document.exitFullscreen?.();
+};
+document.addEventListener('fullscreenchange', () => {
+  fsIcon.innerHTML = document.fullscreenElement
+    ? '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'
+    : '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
+});
+
+/* ---------- Toast ---------- */
+let toastTimer;
+function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms); }
+
+/* ---------- 摄像头 + MediaPipe Hands ---------- */
+const video = $('#cam'), pv = $('#preview'), pvCtx = pv.getContext('2d');
+const CONN = (typeof HAND_CONNECTIONS !== 'undefined') ? HAND_CONNECTIONS : [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+let hands = null, camOn = false, busy = false, stream = null;
+
+function drawPreview(res) {
+  const w = pv.width, h = pv.height;
+  pvCtx.save(); pvCtx.translate(w, 0); pvCtx.scale(-1, 1);
+  pvCtx.drawImage(video, 0, 0, w, h); pvCtx.restore();
+  pvCtx.fillStyle = 'rgba(5,7,15,.35)'; pvCtx.fillRect(0, 0, w, h);
+  const lms = res.multiHandLandmarks && res.multiHandLandmarks[0];
+  if (!lms) return;
+  const P = lms.map(p => [(1 - p.x) * w, p.y * h]);
+  pvCtx.strokeStyle = 'rgba(126,200,255,.9)'; pvCtx.lineWidth = 1.5;
+  for (const [a, b] of CONN) { pvCtx.beginPath(); pvCtx.moveTo(P[a][0], P[a][1]); pvCtx.lineTo(P[b][0], P[b][1]); pvCtx.stroke(); }
+  pvCtx.fillStyle = '#48e5a3';
+  for (const p of P) { pvCtx.beginPath(); pvCtx.arc(p[0], p[1], 2.2, 0, Math.PI * 2); pvCtx.fill(); }
+}
+
+async function startCam() {
+  if (!navigator.mediaDevices?.getUserMedia) { toast('当前浏览器不支持摄像头访问，可用鼠标拖拽 / 滚轮操作'); return; }
+  setStatus('正在请求摄像头权限…', false);
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+  } catch (e) {
+    setStatus('摄像头不可用 · 鼠标模式', false);
+    toast('无法访问摄像头：' + (e.name === 'NotAllowedError' ? '权限被拒绝' : e.message) + '。可用鼠标拖拽旋转、滚轮缩放。', 5000);
+    return;
+  }
+  video.srcObject = stream;
+  await video.play();
+  if (!hands) {
+    hands = new Hands({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.45, minTrackingConfidence: 0.4 });
+    hands.onResults((res) => {
+      drawPreview(res);
+      if (res.multiHandLandmarks && res.multiHandLandmarks.length) handleHand(res.multiHandLandmarks[0]);
+    });
+  }
+  camOn = true;
+  $('#btnCam').classList.add('on');
+  $('#previewWrap').classList.add('show');
+  setStatus('摄像头已开启 · 请将手掌置于镜头前', true);
+  toast('手势识别已启动：张开手掌控制扩散，单指摇摆旋转，单指推拉缩放');
+  loop();
+}
+function stopCam() {
+  camOn = false;
+  stream?.getTracks().forEach(t => t.stop());
+  video.srcObject = null;
+  $('#btnCam').classList.remove('on');
+  $('#previewWrap').classList.remove('show');
+  setStatus('摄像头已关闭 · 鼠标模式', false);
+}
+async function loop() {
+  if (!camOn) return;
+  if (!busy && video.readyState >= 2) {
+    busy = true;
+    try { await hands.send({ image: video }); } catch (e) { console.warn(e); }
+    busy = false;
+  }
+  requestAnimationFrame(loop);
+}
+$('#btnCam').onclick = () => (camOn ? stopCam() : startCam());
+
+/* ---------- 尺寸 ---------- */
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  uniforms.uProjFactor.value = (h * 0.5 / Math.tan(THREE.MathUtils.degToRad(25))) * renderer.getPixelRatio();
+}
+addEventListener('resize', resize);
+resize();
+
+/* ---------- 主循环 ---------- */
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  uniforms.uTime.value = t;
+
+  if (morphActive) { morphT = Math.min(1, morphT + dt / 1.4); const e = morphT < 0.5 ? 4 * morphT ** 3 : 1 - Math.pow(-2 * morphT + 2, 3) / 2; uniforms.uMorph.value = e; if (morphT >= 1) morphActive = false; }
+
+  const handPresent = performance.now() - handSeenAt < 1000;
+  if (!handPresent) {
+    if (g.mode !== 'none') { g.mode = 'none'; g.pending = 'none'; g.pendingN = 0; smooth = null; g.size = 0; if (camOn) setStatus('未检测到手 · 自动旋转', false); }
+    if (!dragging) tgt.rotY += dt * 0.18;
+    tgt.spread += (0 - tgt.spread) * dt * 0.8;
+  }
+  cur.spread += (tgt.spread - cur.spread) * Math.min(1, dt * 16);
+  cur.scale += (tgt.scale - cur.scale) * Math.min(1, dt * 14);
+  uniforms.uSpread.value = cur.spread;
+  uniforms.uScale.value = cur.scale;
+  group.rotation.y += (tgt.rotY - group.rotation.y) * Math.min(1, dt * 18);
+  group.rotation.x += (tgt.rotX - group.rotation.x) * Math.min(1, dt * 18);
+
+  renderer.render(scene, camera);
+}
+
+/* ---------- 启动 ---------- */
+setModel('heart');
+animate();
+$('#loader').classList.add('hide');
+setStatus('鼠标模式 · 点击右上角开启手势', false);
+if (isSecureContext) startCam(); else toast('手势识别需要 https 或本地文件环境，当前为鼠标模式');
+</script>
+</body>
+</html>
