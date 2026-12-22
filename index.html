@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover.0">
 <title>JZY Galaxy · 粒子星系</title>
 <link rel="modulepreload" href="./models/three-0.160.0/three.module.min.js">
 <style>
@@ -18,6 +18,7 @@
   .glass{background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
   .iconBtn{width:40px;height:40px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--fg);transition:transform .15s,background .2s}
   .iconBtn:hover{transform:translateY(-1px);background:rgba(30,38,58,.75)}
+  .iconBtn[hidden]{display:none}
   .iconBtn.on{border-color:rgba(72,229,163,.6);color:#48e5a3}
   .iconBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
   /* 右侧面板 */
@@ -58,19 +59,19 @@
   #stars{position:fixed;inset:0;width:100%;height:100%}
   button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
   :focus-visible,input[type=range]:focus-visible{outline:2px solid #ecdfff;outline-offset:4px}
-  #brand{position:fixed;top:28px;left:3vw;display:flex;align-items:center;gap:12px;pointer-events:none}
+  #brand{position:fixed;top:calc(28px + env(safe-area-inset-top));left:max(3vw,env(safe-area-inset-left));display:flex;align-items:center;gap:12px;pointer-events:none}
   #brand h1{font:600 15px/1.2 system-ui;letter-spacing:3px}
   #brand svg{width:40px;color:#f7c1dc}
   #status{position:fixed;bottom:calc(134px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);white-space:nowrap;color:#c1bacf;font-size:12px;letter-spacing:1px}
   #status.active{color:#8ee5cd}
-  #topRight{position:fixed;display:flex;gap:8px;top:26px;right:3vw}
+  #topRight{position:fixed;display:flex;gap:8px;top:calc(26px + env(safe-area-inset-top));right:max(3vw,env(safe-area-inset-right))}
   .iconBtn{border-radius:50%;background:#ffffff08}
   #btnCam{border-radius:25px;width:auto;padding:0 17px;gap:9px;font-size:13px}
-  #panel{top:80px;right:3vw;width:min(270px,94vw);gap:18px;padding:20px;background:#10101eef;z-index:4;max-height:calc(100% - 92px);overflow:auto}
+  #panel{top:calc(80px + env(safe-area-inset-top));right:max(3vw,env(safe-area-inset-right));width:min(270px,94vw);gap:18px;padding:20px;background:#10101eef;z-index:4;max-height:calc(100% - 92px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto}
   #panel[hidden]{display:none}
   #panel label,#help{font-size:12px}
   #tune[aria-expanded=true],.chip.active{background:#ffffff12;border-color:#ffffff50}
-  #models{position:fixed;bottom:calc(26px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:grid;grid-template-columns:repeat(7,1fr);width:min(680px,96vw);padding:6px;gap:3px;border-radius:21px;background:#10101bbd}
+  #models{position:fixed;bottom:calc(26px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:grid;grid-template-columns:repeat(7,1fr);width:min(680px,calc(96vw - max(env(safe-area-inset-left),env(safe-area-inset-right)) - max(env(safe-area-inset-left),env(safe-area-inset-right))));padding:6px;gap:3px;border-radius:21px;background:#10101bbd}
   .chip{display:grid;justify-items:center;gap:5px;padding:6px 0 9px;color:#aba8c0;border:1px solid transparent;border-radius:15px;font-size:12px;transition:background .25s,color .25s;min-width:0}
   .chip canvas{width:100%;max-width:68px;height:40px;object-fit:contain;transition:transform .35s}
   .chip.active,.chip:hover{color:white}
@@ -78,26 +79,26 @@
   #toast{bottom:180px;z-index:5}
   #previewWrap{bottom:165px;width:144px;height:108px}
   @media(max-width:680px){
-    #brand{left:14px;top:17px;gap:6px}
+    #brand{left:max(14px,env(safe-area-inset-left));top:calc(17px + env(safe-area-inset-top));gap:6px}
     #brand h1{font-size:12px;letter-spacing:2px;width:70px}
     #brand svg{width:32px}
-    #topRight{top:15px;right:12px;gap:5px}
-    .iconBtn{width:36px;height:36px}
+    #topRight{top:calc(15px + env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));gap:5px}
+    .iconBtn{width:36px;height:40px}
     #btnCam{padding:0 10px;font-size:12px;gap:5px}
     #models{padding:3px;gap:0;bottom:calc(14px + env(safe-area-inset-bottom))}
     .chip{font-size:10px;white-space:nowrap;gap:0}
     .chip canvas{height:34px}
     #status{bottom:calc(100px + env(safe-area-inset-bottom));font-size:11px;letter-spacing:0}
-    #previewWrap{top:65px;left:12px;width:96px;height:72px}
+    #previewWrap{top:calc(65px + env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));width:96px;height:72px}
     #previewWrap span{display:none}
   }
   @media(max-height:520px){
-    #models{bottom:6px}
+    #models{bottom:calc(6px + env(safe-area-inset-bottom))}
     .chip canvas,#status,#previewWrap{display:none}
-    #brand,#topRight{top:8px}
-    #toast{bottom:56px}
+    #brand,#topRight{top:calc(8px + env(safe-area-inset-top))}
+    #toast{bottom:calc(56px + env(safe-area-inset-bottom))}
   }
-  #camGuide{position:fixed;top:80px;right:3vw;width:min(285px,calc(100vw - 24px));z-index:3;padding:14px 16px;border-radius:14px;background:#171323ed;line-height:1.55}
+  #camGuide{position:fixed;top:calc(80px + env(safe-area-inset-top));right:max(3vw,env(safe-area-inset-right));width:min(285px,calc(100vw - 24px));z-index:3;padding:14px 16px;border-radius:14px;background:#171323ed;line-height:1.55}
   #camGuide[hidden]{display:none}
   #camGuide h2{font-size:14px;font-weight:600;color:#ffe2ef}
   #camGuide p{font-size:12px;color:#d3cddd;margin:5px 0 10px}
@@ -106,8 +107,13 @@
   #camAction{background:#f7c1dc;color:#251220}
   #camAction:disabled{opacity:.65}
   #camSkip{color:#ddd5e6}
-  @media(max-width:680px){#camGuide{top:60px;right:12px}}
-  @media(max-height:520px){#camGuide{top:52px}}
+  #cam{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
+  @media(max-width:680px){
+    #camGuide{top:calc(60px + env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));padding:12px 14px}
+    #camGuide button{min-height:36px}
+    .camExtra{display:none}
+  }
+  @media(max-height:520px){#camGuide{top:calc(52px + env(safe-area-inset-top))}}
   @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -137,7 +143,7 @@
 
 <aside id="camGuide" class="glass" aria-labelledby="camTitle">
   <h2 id="camTitle">用手指转动星系</h2>
-  <p id="camHint" aria-live="polite">允许摄像头后，只伸食指，左右移动旋转、上下移动俯仰。收起食指就能换个位置继续转。画面只在本机处理。</p>
+  <p id="camHint" aria-live="polite">允许后只伸食指，左右旋转、上下俯仰。<span class="camExtra">收起食指就能换个位置继续转。</span>画面只在本机处理。</p>
   <div class="actions"><button type="button" id="camAction">开启摄像头</button><button type="button" id="camSkip">先用拖动</button></div>
 </aside>
 <div hidden id="panel" class="glass">
@@ -164,7 +170,7 @@
     <b>张合手掌</b> — 控制粒子扩散 / 聚合<br>
     <b>只伸食指</b> — 左右旋转 · 上下俯仰；收起后可重新起手<br>
     <b>单指前后推拉</b> — 拉近 / 拉远<br>
-    <b>鼠标</b> — 拖拽旋转 · 滚轮缩放<br>
+    <b>鼠标 / 触屏</b> — 拖动旋转 · 滚轮或双指缩放<br>
     <b>数字键 1–7</b> — 切换模型
   </div>
 </div>
@@ -183,7 +189,7 @@
 <div id="toast" class="glass"></div>
 
 <div id="loader"><div class="spin"></div><p>正在生成粒子…</p></div>
-<video id="cam" playsinline muted style="display:none"></video>
+<video id="cam" playsinline muted aria-hidden="true"></video>
 
 <script>
 // ===MODEL_START===
@@ -675,14 +681,38 @@ function handleHand(lm) {
 }
 
 /* ---------- 鼠标后备操作 ---------- */
-let dragging = false, px = 0, py = 0;
-canvas.addEventListener('pointerdown', e => { dragging = true; px = e.clientX; py = e.clientY; canvas.classList.add('dragging'); canvas.setPointerCapture(e.pointerId); });
-canvas.addEventListener('pointermove', e => {
-  if (!dragging) return;
-  tgt.rotY += (e.clientX - px) * 0.006; tgt.rotX = clamp(tgt.rotX + (e.clientY - py) * 0.004, -1.2, 1.2);
-  px = e.clientX; py = e.clientY;
+let dragging = false;
+const pointers = new Map();
+const pointAt = e => ({x:e.clientX,y:e.clientY});
+const pinchGap = () => {
+  const [a,b] = pointers.values();
+  return Math.max(12, Math.hypot(a.x - b.x, a.y - b.y));
+};
+function updateDragging() {
+  dragging = pointers.size > 0;
+  canvas.classList.toggle('dragging', dragging);
+}
+canvas.addEventListener('pointerdown', e => {
+  if (pointers.size >= 2 || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  pointers.set(e.pointerId, pointAt(e)); g.drag = null;
+  updateDragging(); canvas.setPointerCapture(e.pointerId);
 });
-canvas.addEventListener('pointerup', () => { dragging = false; canvas.classList.remove('dragging'); });
+canvas.addEventListener('pointermove', e => {
+  const from = pointers.get(e.pointerId);
+  if (!from) return;
+  const to = pointAt(e);
+  const gap = pointers.size === 2 ? pinchGap() : 0;
+  pointers.set(e.pointerId, to);
+  if (gap) {
+    tgt.scale = clamp(tgt.scale * (pinchGap() / gap), 0.5, 2.2);
+    return;
+  }
+  tgt.rotY += (to.x - from.x) * 0.006;
+  tgt.rotX = clamp(tgt.rotX + (to.y - from.y) * 0.004, -1.2, 1.2);
+});
+const endPointer = e => { pointers.delete(e.pointerId); updateDragging(); };
+['pointerup','pointercancel','lostpointercapture'].forEach(type => canvas.addEventListener(type, endPointer));
+addEventListener('blur', () => { pointers.clear(); updateDragging(); });
 canvas.addEventListener('wheel', e => { e.preventDefault(); tgt.scale = clamp(tgt.scale * (e.deltaY > 0 ? 0.92 : 1.08), 0.5, 2.2); }, { passive: false });
 
 /* ---------- UI：颜色 / 大小 / 模型 ---------- */
@@ -702,7 +732,7 @@ const ORDER = ['heart', 'rose', 'saturn', 'fireworks', 'earth', 'shanshui', 'epi
 addEventListener('keydown', e => { const i = +e.key - 1; if (!e.metaKey && !e.ctrlKey && !e.altKey && i >= 0 && i < ORDER.length) setModel(ORDER[i]); });
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const hint = matchMedia('(pointer:coarse)').matches ? '拖动旋转　·　双击复位' : '拖拽旋转　·　滚轮缩放　·　双击复位';
+const hint = matchMedia('(pointer:coarse)').matches ? '单指旋转　·　双指缩放　·　双击复位' : '拖拽旋转　·　滚轮缩放　·　双击复位';
 function toggleSettings(open) {
   $('#panel').hidden = !open;
   if (open) $('#camGuide').hidden = true;
@@ -721,7 +751,6 @@ canvas.addEventListener('pointerup', e => {
   if (e.timeStamp-lastTap < 320 && lastTap) resetView();
   lastTap = e.timeStamp;
 });
-canvas.addEventListener('lostpointercapture', () => { dragging = false; canvas.classList.remove('dragging'); });
 if (!document.fullscreenEnabled) $('#btnFull').style.display = 'none';
 
 // 星尘只在窗口尺寸变化时重绘。
@@ -771,8 +800,9 @@ function thumbnail(button) {
 document.querySelectorAll('.chip').forEach(thumbnail);
 
 /* ---------- 全屏 ---------- */
-const fsIcon = $('#fsIcon');
-$('#btnFull').onclick = () => {
+const fsIcon = $('#fsIcon'), fullscreenButton = $('#btnFull');
+fullscreenButton.hidden = !document.documentElement.requestFullscreen || document.fullscreenEnabled === false;
+fullscreenButton.onclick = () => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
   else document.exitFullscreen?.();
 };
@@ -808,9 +838,10 @@ const MODEL_URLS = [
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
   'https://cdn.jsdelivr.net/gh/derekFixBug/particle-gestures@159173b2903c65ebad640ab96306d63b5da845c4/models/hand_landmarker.task'
 ];
-const PACKED_WASM_INTEGRITY = {
-  'wasm/vision_wasm_internal.wasm': '4nqoUKhAZPc12vWjYN9LrSkmom/NYd93SDAmBshwNIM=',
-  'wasm/vision_wasm_nosimd_internal.wasm': 'AwyFoY7YOLskjX0FewBPdUAH3Vjy0M6c5ZOFswZ9MeI='
+const PACKED_ASSETS = {
+  "model": ["Rrh6fVF8t6813xfYChh3RYlYQhazOFFtE/uK1I467Ak=", "B/0xlH22bc5kc+CUTLu93hu/U2vB2pVx1RgnlRVE1wA=", "xbpqrQRcQ6bUwTGnMnvkqp/uW5I12SVPtBxghFe+4Ug=", "4YbtHLDBT4jH1k8fERgddJCGJwIamf5+cqQG1AhmZhU=", "dZ6Ns8iiF5vr6pDhORZpf0vREqMMBkdrwio9R+iC6h4=", "ZTVxeR/5z8gxKrSnCHHe+AnQ7GoqvyLxi2Zmj/iBhWM=", "rrQ+a/9kNzMZNKtNufhVbbbqSRx/2lupx2DeXTAYBsA=", "/B5/gYiEFMIHzdOIHu6zlE1j7hrlkfJOhfABcFOjMLE="],
+  "wasm/vision_wasm_internal.wasm": ["8rPmjiJk6TP/cPu/ZsVLsPtEvN3IfXpXndtTIH3nZcU=", "X82WPkjxGjHC1h4gJdxF2O+4pd1DxvZgkkkI1SZFDQw=", "K1srMT+ucevIYaCWaByipIK1bi8O1oA0z6gKRBATDwI=", "lBdFnGCCd3DNBdEbgaA+ECTbmjAivFhLKyC7gBYexsc="],
+  "wasm/vision_wasm_nosimd_internal.wasm": ["MQOHf0skAvmHkQfbL3aqruco4ZhZEpQBZlBv3c87wBk=", "g+mw7IWoI1/kAM4qHtWR6c5FUvHTrezTn+L+dF6Bews=", "qSYAAu/J5qxyKsmLZB3OU7OmVWofcAC3w5Ff90iQeJw=", "zzBNBCUhQF4cANg3pKpMeWjDk2vMdS8jyplr2+6KG/I="],
 };
 const MODEL_INTEGRITY = '+8KjAIDDxVcJO13fwzRpgTLrNBBEzO4yLM+LzzYHzeE=';
 const HAND_START_TIMEOUT = 22000;
@@ -848,25 +879,36 @@ function waitOrAbort(promise, signal) {
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
-async function fetchFirst(sources, signal) {
+async function fetchPinned(url, integrity, signal) {
+  const response = await fetch(url, {
+    integrity: `sha256-${integrity}`, credentials: 'omit', cache: 'force-cache', signal
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
+  return response.arrayBuffer();
+}
+function source(url, integrity) {
+  return signal => fetchPinned(url, integrity, signal);
+}
+// Static Workers do not support byte ranges. Separate versioned parts allow
+// browsers to download and cache large compressed assets in parallel.
+function packedSource(url, hashes) {
+  return async signal => {
+    const chunks = await Promise.all(hashes.map((integrity, i) => fetchPinned(`${url}.gz.part${i}`, integrity, signal)));
+    return new Response(new Blob(chunks).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  };
+}
+async function fetchFirst(sources, signal, hedges = [1500, 4200]) {
   const group = new AbortController();
   const abort = () => group.abort(signal.reason);
   if (signal.aborted) abort();
   else signal.addEventListener('abort', abort, { once: true });
   const timers = [];
   try {
-    return await Promise.any(sources.map(async ({ url, integrity, unpack }, i) => {
+    return await Promise.any(sources.map(async (read, i) => {
       if (i) await waitOrAbort(new Promise(resolve => {
-        timers.push(setTimeout(resolve, i === 1 ? 1500 : 4200));
+        timers.push(setTimeout(resolve, hedges[i - 1]));
       }), group.signal);
-      const response = await fetch(url, {
-        integrity: `sha256-${integrity}`, credentials: 'omit', signal: group.signal
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
-      if (unpack) {
-        return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-      }
-      return response.arrayBuffer();
+      return read(group.signal);
     }));
   } finally {
     timers.forEach(clearTimeout);
@@ -875,12 +917,18 @@ async function fetchFirst(sources, signal) {
   }
 }
 function fetchTasks(path, signal) {
-  const pinned = TASKS_INTEGRITY[path];
-  const gzip = PACKED_WASM_INTEGRITY[path];
-  const primary = gzip && typeof DecompressionStream === 'function'
-    ? { url: `${TASKS_LOCAL}/${path}.gz`, integrity: gzip, unpack: true }
-    : { url: `${TASKS_LOCAL}/${path}`, integrity: pinned };
-  return fetchFirst([primary, ...TASKS_CDN.map(base => ({ url: `${base}/${path}`, integrity: pinned }))], signal);
+  const pinned = TASKS_INTEGRITY[path], pack = PACKED_ASSETS[path];
+  const local = `${TASKS_LOCAL}/${path}`;
+  const preferPack = pack && typeof DecompressionStream === 'function';
+  const primary = preferPack ? packedSource(local, pack) : source(local, pinned);
+  return fetchFirst([primary, ...TASKS_CDN.map(base => source(`${base}/${path}`, pinned))], signal,
+    preferPack ? [3300, 7900] : undefined);
+}
+function fetchHandModel(signal) {
+  const usePack = typeof DecompressionStream === 'function';
+  const options = MODEL_URLS.map(url => source(url, MODEL_INTEGRITY));
+  if (usePack) options[0] = packedSource(MODEL_URLS[0], PACKED_ASSETS.model);
+  return fetchFirst(options, signal, usePack ? [3800, 8400] : undefined);
 }
 async function readHandRuntime(signal) {
   const moduleAndWasm = (async () => {
@@ -896,7 +944,7 @@ async function readHandRuntime(signal) {
     return { api, loader, wasm };
   })();
   const [units, model] = await Promise.all([
-    moduleAndWasm, fetchFirst(MODEL_URLS.map(url => ({ url, integrity: MODEL_INTEGRITY })), signal)
+    moduleAndWasm, fetchHandModel(signal)
   ]);
   return { ...units, model: new Uint8Array(model) };
 }
