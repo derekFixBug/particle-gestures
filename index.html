@@ -7,123 +7,236 @@
 <link rel="modulepreload" href="./models/three-0.160.0/three.module.min.js">
 <style>
   :root{
-    --fg:#e8ecf4; --muted:rgba(232,236,244,.62);
-    --glass:rgba(14,18,30,.55); --line:rgba(255,255,255,.12);
-    --accent:#7ec8ff;
+    --fg:#edf0f7;
+    --muted:#b8bfd0;
+    --accent:#9dd2ff;
+    --rose:#f5c6df;
+    --line:rgba(209,221,253,.14);
+    --surface:#151827;
+    --shadow:0 12px 34px rgba(1,3,9,.40);
+    --button-size:44px;
+    --button-r:15px;
+    --panel-r:22px;
+    --edge-left:max(24px,3vw,calc(env(safe-area-inset-left) + 8px));
+    --edge-right:max(24px,3vw,calc(env(safe-area-inset-right) + 8px));
+    --control-top:calc(23px + env(safe-area-inset-top));
+    --overlay-top:calc(var(--control-top) + var(--button-size) + 12px);
+    --brand-reserve:178px;
+    --dock-bottom:calc(24px + env(safe-area-inset-bottom));
+    --status-bottom:calc(125px + env(safe-area-inset-bottom));
   }
   *{box-sizing:border-box;margin:0;padding:0}
-  html,body{height:100%;overflow:hidden;color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  html,body{height:100%;overflow:hidden;color:var(--fg);background:#06060e;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
   canvas#scene{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
   canvas#scene.dragging{cursor:grabbing}
-  .glass{background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
-  .iconBtn{width:40px;height:40px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--fg);transition:transform .15s,background .2s}
-  .iconBtn:hover{transform:translateY(-1px);background:rgba(30,38,58,.75)}
+  button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  button:disabled{cursor:default}
+  :focus-visible{outline:2px solid #e5defd;outline-offset:3px}
+  @supports not selector(:focus-visible){
+    button:focus,input:focus{outline:2px solid #e5defd;outline-offset:3px}
+  }
+  .glass{border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);border-radius:var(--panel-r)}
+
+  @property --halo{syntax:"<color>";inherits:true;initial-value:#51132e}
+  html,body{transition:--halo 1s ease}
+  body{
+    --halo:#51132e;--floor-glow:#14102b;
+    background:radial-gradient(ellipse at 50% 44%,var(--halo),transparent 45%),radial-gradient(ellipse at 80% 100%,var(--floor-glow),transparent 58%);
+    background:radial-gradient(ellipse at 50% 44%,color-mix(in srgb,var(--halo) 65%,transparent),transparent 49%),radial-gradient(ellipse at 80% 100%,var(--floor-glow),transparent 58%);
+  }
+  body[data-scene=accretion]{--floor-glow:#080e19}
+  #stars{position:fixed;inset:0;width:100%;height:100%;transition:opacity .65s ease}
+  body[data-scene=accretion] #stars{opacity:.28}
+
+  /* A quiet toolbar: primary pill, two soft square controls. */
+  #brand{position:fixed;top:var(--control-top);left:var(--edge-left);min-height:var(--button-size);display:flex;align-items:center;gap:11px;pointer-events:none}
+  #brand h1{font:650 14px/1.15 system-ui;letter-spacing:2.6px}
+  #brand svg{width:36px;color:var(--rose);flex:none}
+  #topRight{
+    position:fixed;top:var(--control-top);right:var(--edge-right);display:flex;align-items:center;justify-content:flex-end;gap:7px;
+    max-width:calc(100% - var(--edge-right) - var(--brand-reserve));z-index:6;
+  }
+  .iconBtn{
+    flex:0 0 auto;width:var(--button-size);height:var(--button-size);min-width:var(--button-size);
+    display:inline-flex;align-items:center;justify-content:center;border-radius:var(--button-r);
+    background:linear-gradient(180deg,#202435,#151826);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 5px 15px rgba(1,3,9,.30);
+    transition:background .15s,border-color .15s,color .15s,transform .13s;
+  }
   .iconBtn[hidden]{display:none}
-  .iconBtn.on{border-color:rgba(72,229,163,.6);color:#48e5a3}
-  .iconBtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  /* 右侧面板 */
-  #panel{position:fixed;display:flex;flex-direction:column}
-  #panel .row{display:flex;flex-direction:column;gap:7px}
-  #panel label{font-size:11px;color:var(--muted);display:flex;justify-content:space-between;letter-spacing:.3px}
-  #panel label b{font-weight:500;color:var(--fg)}
-  input[type=range]{-webkit-appearance:none;width:100%;height:3px;border-radius:2px;background:rgba(255,255,255,.15);outline:none}
-  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);cursor:pointer;box-shadow:0 0 0 4px rgba(126,200,255,.18);transition:box-shadow .15s}
-  input[type=range]::-webkit-slider-thumb:hover{box-shadow:0 0 0 7px rgba(126,200,255,.22)}
-  input[type=range]::-moz-range-thumb{width:14px;height:14px;border:none;border-radius:50%;background:var(--accent);cursor:pointer}
-  .colorRow{display:flex;align-items:center;gap:10px}
-  input[type=color]{-webkit-appearance:none;appearance:none;width:42px;height:28px;border:1px solid var(--line);border-radius:8px;background:transparent;cursor:pointer;padding:0}
-  input[type=color]::-webkit-color-swatch-wrapper{padding:3px}
-  input[type=color]::-webkit-color-swatch{border:none;border-radius:5px}
-  .swatches{display:flex;gap:6px;flex:1;justify-content:flex-end}
-  .swatch{width:18px;height:18px;border-radius:50%;cursor:pointer;border:1px solid rgba(255,255,255,.25);transition:transform .15s}
-  .swatch:hover{transform:scale(1.15)}
-  #help{font-size:11px;line-height:1.7;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
-  #help b{color:var(--fg);font-weight:500}
-  /* 摄像头预览 */
-  #previewWrap{position:fixed;left:20px;bottom:22px;width:192px;height:144px;overflow:hidden;opacity:0;transform:translateY(8px);transition:opacity .35s,transform .35s;pointer-events:none}
+  .iconBtn svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.74;stroke-linecap:round;stroke-linejoin:round}
+  #btnCam{
+    width:auto;min-width:var(--button-size);max-width:100%;flex:0 1 auto;padding:0 15px;gap:8px;border-radius:999px;
+    border-color:rgba(233,181,218,.23);background:linear-gradient(180deg,#2a2031,#1d1929);color:#f2dcec;
+    font-size:13px;font-weight:600;letter-spacing:.06px;
+  }
+  #btnCam span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #btnCam.on{background:linear-gradient(180deg,#18352f,#152720);border-color:rgba(132,236,190,.48);color:#a4efd2}
+  #tune[aria-expanded=true],#btnFull[aria-pressed=true]{background:#28354a;border-color:#748bac;color:#d8eaff}
+  @media(hover:hover) and (pointer:fine){
+    .iconBtn:hover{border-color:#75829f;background:#2a3145}
+    #btnCam:hover{background:#3a2b43;border-color:#a2769b}
+    #btnCam.on:hover{background:#224638;border-color:#77bc9f}
+  }
+  .iconBtn:active,.guideAction:active,.chip:active{transform:scale(.97)}
+  .iconBtn:active{border-color:#b0bdda}
+
+  /* Dock and status: no backdrop blur on touch-oriented profiles. */
+  #models{
+    position:fixed;left:50%;bottom:var(--dock-bottom);transform:translateX(-50%);display:grid;
+    grid-template-columns:repeat(8,minmax(0,1fr));gap:3px;
+    width:min(748px,calc(100% - var(--edge-left) - var(--edge-right)));
+    padding:5px;border-radius:23px;background:#131624;
+  }
+  @supports ((backdrop-filter:blur(9px)) or (-webkit-backdrop-filter:blur(9px))){
+    @media(hover:hover) and (pointer:fine){
+      #models{background:rgba(19,22,36,.90);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px)}
+    }
+  }
+  .chip{
+    position:relative;display:grid;justify-items:center;align-content:center;gap:5px;min-width:0;min-height:var(--button-size);
+    padding:6px 0 11px;color:#bfc7d8;border:1px solid transparent;border-radius:16px;font-size:12px;
+    transition:background .15s,color .15s,border-color .15s,transform .13s;white-space:nowrap;
+  }
+  .chip canvas{width:100%;min-width:0;max-width:68px;height:39px;object-fit:contain}
+  .chip.active{
+    background:linear-gradient(180deg,#293046,#20263a);border-color:rgba(166,193,244,.32);
+    color:#f5f7ff;box-shadow:inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .chip.active::after{content:"";position:absolute;bottom:4px;left:50%;width:13px;height:2px;transform:translateX(-50%);border-radius:2px;background:#b3ccfd}
+  @media(hover:hover) and (pointer:fine){.chip:hover{background:#272d42;color:white}.chip.active:hover{background:#303952}}
+  #status{
+    position:fixed;bottom:var(--status-bottom);left:50%;transform:translateX(-50%);
+    max-width:calc(100% - 24px);width:max-content;text-align:center;pointer-events:none;
+    color:#c5ccdc;font-size:12px;line-height:1.45;letter-spacing:.32px;text-shadow:0 2px 6px #080a12;
+  }
+  #status.active{color:#a4efd2}
+  #toast{
+    position:fixed;left:50%;bottom:calc(var(--status-bottom) + 34px);z-index:5;transform:translate(-50%,6px);padding:10px 14px;border-radius:16px;
+    font-size:12px;line-height:1.50;width:max-content;max-width:min(430px,calc(100vw - 32px));opacity:0;pointer-events:none;text-align:center;
+    transition:opacity .2s,transform .2s;
+  }
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  #previewWrap{
+    position:fixed;left:var(--edge-left);bottom:calc(var(--status-bottom) + 27px);width:144px;height:108px;overflow:hidden;
+    opacity:0;transform:translateY(5px);transition:opacity .25s,transform .25s;pointer-events:none;border-radius:16px;
+  }
   #previewWrap.show{opacity:1;transform:none}
   #preview{width:100%;height:100%;display:block}
-  #previewWrap span{position:absolute;left:8px;bottom:6px;font-size:10px;color:rgba(255,255,255,.7);background:rgba(0,0,0,.45);padding:2px 6px;border-radius:6px}
-  /* 提示与加载 */
-  #toast{position:fixed;left:50%;bottom:88px;transform:translate(-50%,10px);padding:10px 16px;font-size:12px;opacity:0;transition:all .3s;pointer-events:none;max-width:80vw;text-align:center}
-  #toast.show{opacity:1;transform:translate(-50%,0)}
+  #previewWrap span{position:absolute;left:7px;bottom:6px;font-size:10px;color:#e7eefc;background:#11182ad8;padding:2px 7px;border-radius:999px}
+
+  /* Keep the cards mostly opaque so their text remains readable over every scene. */
+  #panel,#camGuide{
+    position:fixed;top:var(--overlay-top);right:var(--edge-right);z-index:4;
+    width:min(300px,calc(100% - var(--edge-left) - var(--edge-right)));
+    padding:17px;border-radius:var(--panel-r);
+  }
+  #panel{display:flex;flex-direction:column;gap:11px;overflow:auto;overscroll-behavior:contain;max-height:calc(100% - var(--overlay-top) - env(safe-area-inset-bottom) - 20px)}
+  #panel[hidden],#camGuide[hidden]{display:none}
+  #panel h2,#camGuide h2{font:650 15px/1.28 system-ui;letter-spacing:.08px;color:#f3f4fb}
+  #panel h2{margin-bottom:2px}
+  #panel .row{display:flex;flex-direction:column;gap:3px}
+  #panel label{font-size:12px;line-height:1.35;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+  #panel label b{font-weight:650;font-variant-numeric:tabular-nums;color:#eef1fa}
+  #help{font-size:11px;line-height:1.72;color:#bac4d6;border-top:1px solid var(--line);padding-top:10px}
+  #help b{color:var(--fg);font-weight:600}
+  input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:27px;background:transparent;border-radius:8px;cursor:pointer}
+  input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:#444e65}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;border-radius:50%;margin-top:-5.5px;background:#c2dcfa;box-shadow:0 0 0 3px rgba(149,192,252,.22)}
+  input[type=range]::-moz-range-track{height:4px;border-radius:999px;background:#444e65}
+  input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;border:0;background:#c2dcfa;box-shadow:0 0 0 3px rgba(149,192,252,.22)}
+  .colorRow{display:grid;grid-template-columns:44px minmax(0,1fr);gap:7px;align-items:center}
+  input[type=color]{-webkit-appearance:none;appearance:none;width:44px;height:38px;border:1px solid #596680;border-radius:13px;background:#1c2234;cursor:pointer;padding:0}
+  input[type=color]::-webkit-color-swatch-wrapper{padding:5px}
+  input[type=color]::-webkit-color-swatch{border:0;border-radius:8px}
+  input[type=color]::-moz-color-swatch{border:0;border-radius:8px}
+  .swatches{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px}
+  .swatch{
+    position:relative;min-width:0;height:38px;border-radius:12px;
+    display:grid;place-items:center;border:1px solid transparent;
+    transition:background .15s,border-color .15s;
+  }
+  .swatch::before{content:"";width:17px;height:17px;border-radius:999px;background:var(--swatch);box-shadow:0 0 0 1px rgba(247,250,255,.30)}
+  .swatch[aria-pressed=true]{background:#29354b;border-color:#657ba2}
+  .swatch[aria-pressed=true]::after{
+    content:"";position:absolute;left:50%;top:49%;width:7px;height:4px;border:solid #151c2a;border-width:0 0 1.8px 1.8px;
+    transform:translate(-50%,-64%) rotate(-45deg);
+  }
+  @media(hover:hover) and (pointer:fine){.swatch:hover{background:#293247;border-color:#65728d}}
+  #camGuide{z-index:3;background:linear-gradient(155deg,#211b2d,#161b2a);line-height:1.55}
+  #camGuide p{font-size:12px;color:#c9cddd;margin:7px 0 13px}
+  #camGuide .actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+  .guideAction{
+    display:inline-flex;align-items:center;justify-content:center;min-height:var(--button-size);padding:0 13px;
+    border-radius:999px;white-space:nowrap;font-size:12px;font-weight:650;transition:transform .13s,background .15s,color .15s,border-color .15s;
+  }
+  #camAction{background:#efc7e1;color:#2a1728;border:1px solid transparent}
+  #camAction:disabled{opacity:.70}
+  #camSkip{color:#e8eaf4;background:#242a3b;border:1px solid #4c536b}
+  @media(hover:hover) and (pointer:fine){
+    #camAction:not(:disabled):hover{background:#f9dcef}
+    #camSkip:hover{background:#30394f;border-color:#7082a8}
+  }
+  #cam{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
   #loader{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#05070f;z-index:10;transition:opacity .6s}
   #loader.hide{opacity:0;pointer-events:none}
   #loader .spin{width:36px;height:36px;border:2px solid rgba(255,255,255,.12);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite}
   #loader p{font-size:12px;color:var(--muted);letter-spacing:1px}
   @keyframes spin{to{transform:rotate(360deg)}}
 
-  @property --halo{syntax:"<color>";inherits:true;initial-value:#51132e}
-  html,body{background:#06060e;transition:--halo 1s ease}
-  body{--halo:#51132e;--floor-glow:#14102b;background:radial-gradient(ellipse at 50% 44%,color-mix(in srgb,var(--halo) 65%,transparent),transparent 49%),radial-gradient(ellipse at 80% 100%,var(--floor-glow),transparent 58%)}
-  body[data-scene=accretion]{--floor-glow:#080e19}
-  #stars{position:fixed;inset:0;width:100%;height:100%;transition:opacity .65s ease}
-  body[data-scene=accretion] #stars{opacity:.28}
-  button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
-  :focus-visible,input[type=range]:focus-visible{outline:2px solid #ecdfff;outline-offset:4px}
-  #brand{position:fixed;top:calc(28px + env(safe-area-inset-top));left:max(3vw,env(safe-area-inset-left));display:flex;align-items:center;gap:12px;pointer-events:none}
-  #brand h1{font:600 15px/1.2 system-ui;letter-spacing:3px}
-  #brand svg{width:40px;color:#f7c1dc}
-  #status{position:fixed;bottom:calc(134px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);white-space:nowrap;color:#c1bacf;font-size:12px;letter-spacing:1px}
-  #status.active{color:#8ee5cd}
-  #topRight{position:fixed;display:flex;gap:8px;top:calc(26px + env(safe-area-inset-top));right:max(3vw,env(safe-area-inset-right))}
-  .iconBtn{border-radius:50%;background:#ffffff08}
-  #btnCam{border-radius:25px;width:auto;padding:0 17px;gap:9px;font-size:13px}
-  #panel{top:calc(80px + env(safe-area-inset-top));right:max(3vw,env(safe-area-inset-right));width:min(270px,94vw);gap:18px;padding:20px;background:#10101eef;z-index:4;max-height:calc(100% - 92px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto}
-  #panel[hidden]{display:none}
-  #panel label,#help{font-size:12px}
-  #tune[aria-expanded=true],.chip.active{background:#ffffff12;border-color:#ffffff50}
-  #models{position:fixed;bottom:calc(26px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:grid;grid-template-columns:repeat(8,1fr);width:min(750px,calc(96vw - max(env(safe-area-inset-left),env(safe-area-inset-right)) - max(env(safe-area-inset-left),env(safe-area-inset-right))));padding:6px;gap:3px;border-radius:21px;background:#10101bbd}
-  .chip{display:grid;justify-items:center;gap:5px;padding:6px 0 9px;color:#aba8c0;border:1px solid transparent;border-radius:15px;font-size:12px;transition:background .25s,color .25s;min-width:0}
-  .chip canvas{width:100%;min-width:0;max-width:68px;height:40px;object-fit:contain;transition:transform .35s}
-  .chip.active,.chip:hover{color:white}
-  .chip:hover canvas{transform:scale(1.13)}
-  #toast{bottom:180px;z-index:5}
-  #previewWrap{bottom:165px;width:144px;height:108px}
   @media(max-width:680px){
-    #brand{left:max(14px,env(safe-area-inset-left));top:calc(17px + env(safe-area-inset-top));gap:6px}
-    #brand h1{font-size:12px;letter-spacing:2px;width:70px}
-    #brand svg{width:32px}
-    #topRight{top:calc(15px + env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));gap:5px}
-    .iconBtn{width:36px;height:40px}
+    :root{
+      --edge-left:max(8px,calc(env(safe-area-inset-left) + 5px));
+      --edge-right:max(8px,calc(env(safe-area-inset-right) + 5px));
+      --control-top:calc(12px + env(safe-area-inset-top));--brand-reserve:113px;
+      --dock-bottom:calc(13px + env(safe-area-inset-bottom));--status-bottom:calc(90px + env(safe-area-inset-bottom));
+    }
+    #brand{gap:6px}
+    #brand h1{font-size:11px;letter-spacing:1.65px;width:63px}
+    #brand svg{width:28px}
+    #topRight{gap:5px}
     #btnCam{padding:0 10px;font-size:12px;gap:5px}
-    #models{padding:3px;gap:0;bottom:calc(14px + env(safe-area-inset-bottom))}
-    .chip{font-size:10px;white-space:nowrap;gap:0}
-    .chip canvas{height:34px}
-    #status{bottom:calc(100px + env(safe-area-inset-bottom));font-size:11px;letter-spacing:0}
-    #previewWrap{top:calc(65px + env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));width:96px;height:72px}
-    #previewWrap span{display:none}
+    #btnCam svg{width:16px;height:16px}
+    #models{padding:3px;gap:1px;border-radius:20px}
+    .chip{font-size:10px;padding:3px 0 9px;gap:1px;border-radius:14px}
+    .chip canvas{height:29px}
+    .chip.active::after{bottom:3px;width:11px}
+    #status{font-size:11px;letter-spacing:0}
+    #previewWrap{top:var(--overlay-top);bottom:auto;width:96px;height:72px;border-radius:14px}
+    #previewWrap span,.camExtra{display:none}
+    #panel,#camGuide{width:min(295px,calc(100% - var(--edge-left) - var(--edge-right)));padding:14px 15px;border-radius:20px}
   }
-  @media(pointer:coarse){.chip{min-height:44px}}
-  @media(max-width:365px) and (min-height:521px){
-    #models{grid-template-columns:repeat(4,1fr)}
-    .chip{padding:2px 0 5px}
+  @media(pointer:coarse){
+    #panel input[type=range]{height:36px}
+    .colorRow{align-items:start}
+    .swatches{grid-template-columns:repeat(3,minmax(44px,1fr));gap:2px}
+    .swatch,input[type=color]{height:44px}
+  }
+  @media(max-width:383px){
+    :root{--status-bottom:calc(135px + env(safe-area-inset-bottom))}
+    #models{grid-template-columns:repeat(4,minmax(0,1fr))}
     .chip canvas{height:26px}
-    #status{bottom:calc(120px + env(safe-area-inset-bottom))}
+  }
+  @media(max-width:345px){
+    :root{--brand-reserve:101px}
+    #brand svg{width:25px}
+    #brand h1{font-size:10.25px;width:58px}
+    #btnCam{padding:0 8px}
   }
   @media(max-height:520px){
-    #models{bottom:calc(6px + env(safe-area-inset-bottom))}
+    :root{--control-top:calc(6px + env(safe-area-inset-top));--dock-bottom:calc(6px + env(safe-area-inset-bottom))}
     .chip canvas,#status,#previewWrap{display:none}
-    #brand,#topRight{top:calc(8px + env(safe-area-inset-top))}
-    #toast{bottom:calc(56px + env(safe-area-inset-bottom))}
+    #panel{max-height:calc(100% - var(--overlay-top) - 62px - env(safe-area-inset-bottom));padding-block:12px}
+    #toast{bottom:calc(67px + env(safe-area-inset-bottom))}
   }
-  #camGuide{position:fixed;top:calc(80px + env(safe-area-inset-top));right:max(3vw,env(safe-area-inset-right));width:min(285px,calc(100vw - 24px));z-index:3;padding:14px 16px;border-radius:14px;background:#171323ed;line-height:1.55}
-  #camGuide[hidden]{display:none}
-  #camGuide h2{font-size:14px;font-weight:600;color:#ffe2ef}
-  #camGuide p{font-size:12px;color:#d3cddd;margin:5px 0 10px}
-  #camGuide .actions{display:flex;gap:8px;align-items:center}
-  #camGuide button{padding:6px 10px;border-radius:8px;font-size:12px}
-  #camAction{background:#f7c1dc;color:#251220}
-  #camAction:disabled{opacity:.65}
-  #camSkip{color:#ddd5e6}
-  #cam{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
-  @media(max-width:680px){
-    #camGuide{top:calc(60px + env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));padding:12px 14px}
-    #camGuide button{min-height:36px}
-    .camExtra{display:none}
+  @media(max-height:520px) and (max-width:383px){
+    #panel{max-height:calc(100% - var(--overlay-top) - 107px - env(safe-area-inset-bottom))}
+    #toast{bottom:calc(111px + env(safe-area-inset-bottom))}
   }
-  @media(max-height:520px){#camGuide{top:calc(52px + env(safe-area-inset-top))}}
-  @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+  @media(prefers-reduced-motion:reduce){
+    *,*::before,*::after{transition:none!important;animation:none!important}
+    .iconBtn:active,.guideAction:active,.chip:active{transform:none}
+  }
 </style>
 </head>
 <body>
@@ -131,7 +244,7 @@
 <canvas id="scene"></canvas>
 
 <div id="brand">
-  <svg viewBox="0 0 40 40" fill="none" stroke="currentColor">
+  <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" aria-hidden="true">
     <ellipse cx="20" cy="20" rx="19" ry="7" transform="rotate(-38 20 20)"/>
     <ellipse cx="20" cy="20" rx="19" ry="7" transform="rotate(38 20 20)"/>
     <circle cx="20" cy="20" r="3" fill="currentColor"/>
@@ -139,28 +252,29 @@
   <h1>JZY GALAXY</h1>
 </div>
 <div id="status"><span id="statusText">正在加载星系…</span></div>
-<div id="topRight">
-  <button class="iconBtn glass" id="btnCam" aria-pressed="false" aria-describedby="camHint" title="开关摄像头手势识别">
-    <svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5z"/><path d="M15 10l5-3v10l-5-3"/></svg>
+<div id="topRight" role="group" aria-label="星系操作">
+  <button type="button" class="iconBtn glass" id="btnCam" aria-pressed="false" title="开关摄像头手势识别">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5z"/><path d="M15 10l5-3v10l-5-3"/></svg>
     <span>开启手势</span>
   </button>
-  <button class="iconBtn glass" id="tune" aria-controls="panel" aria-expanded="false" aria-label="粒子设置" title="粒子设置"><svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button>
-  <button class="iconBtn glass" id="btnFull" title="全屏">
-    <svg viewBox="0 0 24 24" id="fsIcon"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  <button type="button" class="iconBtn glass" id="tune" aria-controls="panel" aria-expanded="false" aria-label="粒子设置" title="粒子设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button>
+  <button type="button" class="iconBtn glass" id="btnFull" aria-label="全屏" aria-pressed="false" title="全屏">
+    <svg viewBox="0 0 24 24" id="fsIcon" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
   </button>
 </div>
 
 <aside id="camGuide" class="glass" aria-labelledby="camTitle">
   <h2 id="camTitle">用手指转动星系</h2>
   <p id="camHint" aria-live="polite">整只手入镜，只抬食指，微弯也能拨动。<span class="camExtra">收起食指就能换个位置继续转。</span>画面只在本机处理。</p>
-  <div class="actions"><button type="button" id="camAction">开启摄像头</button><button type="button" id="camSkip">先用拖动</button></div>
+  <div class="actions"><button type="button" class="guideAction" id="camAction">开启摄像头</button><button type="button" class="guideAction" id="camSkip">先用拖动</button></div>
 </aside>
-<div hidden id="panel" class="glass">
+<section hidden id="panel" class="glass" aria-labelledby="settingsTitle">
+  <h2 id="settingsTitle">粒子设置</h2>
   <div class="row">
     <label for="color">粒子颜色</label>
     <div class="colorRow">
       <input type="color" id="color" value="#7ec8ff">
-      <div class="swatches" id="swatches"></div>
+      <div class="swatches" id="swatches" role="group" aria-label="快捷粒子颜色"></div>
     </div>
   </div>
   <div class="row">
@@ -182,17 +296,17 @@
     <b>鼠标 / 触屏</b> — 拖动旋转 · 滚轮或双指缩放<br>
     <b>数字键 1–8</b> — 切换模型
   </div>
-</div>
+</section>
 
-<div id="models" class="glass">
-  <button class="chip" data-model="heart"><canvas width="136" height="80" aria-hidden="true"></canvas>爱心</button>
-  <button class="chip" data-model="rose"><canvas width="136" height="80" aria-hidden="true"></canvas>花朵</button>
-  <button class="chip" data-model="saturn"><canvas width="136" height="80" aria-hidden="true"></canvas>土星</button>
-  <button class="chip" data-model="fireworks"><canvas width="136" height="80" aria-hidden="true"></canvas>烟花</button>
-  <button class="chip" data-model="earth"><canvas width="136" height="80" aria-hidden="true"></canvas>地球</button>
-  <button class="chip" data-model="shanshui"><canvas width="136" height="80" aria-hidden="true"></canvas>千里江山</button>
-  <button class="chip" data-model="epiphyllum"><canvas width="136" height="80" aria-hidden="true"></canvas>昙花</button>
-  <button class="chip" data-model="accretion"><canvas width="136" height="80" aria-hidden="true"></canvas>引力环</button>
+<div id="models" class="glass" role="group" aria-label="粒子预设">
+  <button type="button" class="chip" data-model="heart"><canvas width="136" height="80" aria-hidden="true"></canvas>爱心</button>
+  <button type="button" class="chip" data-model="rose"><canvas width="136" height="80" aria-hidden="true"></canvas>花朵</button>
+  <button type="button" class="chip" data-model="saturn"><canvas width="136" height="80" aria-hidden="true"></canvas>土星</button>
+  <button type="button" class="chip" data-model="fireworks"><canvas width="136" height="80" aria-hidden="true"></canvas>烟花</button>
+  <button type="button" class="chip" data-model="earth"><canvas width="136" height="80" aria-hidden="true"></canvas>地球</button>
+  <button type="button" class="chip" data-model="shanshui"><canvas width="136" height="80" aria-hidden="true"></canvas>千里江山</button>
+  <button type="button" class="chip" data-model="epiphyllum"><canvas width="136" height="80" aria-hidden="true"></canvas>昙花</button>
+  <button type="button" class="chip" data-model="accretion"><canvas width="136" height="80" aria-hidden="true"></canvas>引力环</button>
 </div>
 
 <div id="previewWrap" class="glass"><canvas id="preview" width="192" height="144"></canvas><span>手势预览</span></div>
@@ -994,19 +1108,42 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); tgt.scale = clamp(tg
 
 /* ---------- UI：颜色 / 大小 / 模型 ---------- */
 const hexToRgb = (hex) => [parseInt(hex.slice(1, 3), 16) / 255, parseInt(hex.slice(3, 5), 16) / 255, parseInt(hex.slice(5, 7), 16) / 255];
-$('#color').addEventListener('input', e => uniforms.uColor.value.set(...hexToRgb(e.target.value)));
-['#7ec8ff', '#ff6b8a', '#ffd166', '#7dffa8', '#c792ff', '#ffffff'].forEach(h => {
-  const s = document.createElement('button'); s.className = 'swatch'; s.style.background = h; s.title = h;
-  s.onclick = () => { $('#color').value = h; uniforms.uColor.value.set(...hexToRgb(h)); };
-  $('#swatches').appendChild(s);
-});
+const colorPicker = $('#color'), swatchButtons = [];
+function setParticleColor(value) {
+  const hex = value.toLowerCase();
+  if (colorPicker.value !== hex) colorPicker.value = hex;
+  uniforms.uColor.value.set(...hexToRgb(hex));
+  for (const control of swatchButtons) control.setAttribute('aria-pressed', String(control.dataset.hex === hex));
+}
+for (const type of ['input','change']) colorPicker.addEventListener(type, e => setParticleColor(e.target.value));
+for (const [hex,label] of [
+  ['#7ec8ff','星云蓝'],['#ff6b8a','玫瑰粉'],['#ffd166','星尘金'],
+  ['#7dffa8','极光绿'],['#c792ff','暮光紫'],['#ffffff','月光白']
+]) {
+  const control = document.createElement('button');
+  control.type = 'button'; control.className = 'swatch'; control.dataset.hex = hex;
+  control.style.setProperty('--swatch',hex);
+  control.title = label; control.setAttribute('aria-label',label);
+  control.setAttribute('aria-pressed',String(hex === colorPicker.value));
+  control.onclick = () => setParticleColor(hex);
+  $('#swatches').appendChild(control); swatchButtons.push(control);
+}
 $('#mix').addEventListener('input', e => { uniforms.uMix.value = e.target.value / 100; $('#mixVal').textContent = e.target.value + '%'; });
 let sizeBase = 0.012;
 $('#size').addEventListener('input', e => { sizeBase = e.target.value / 1000; uniforms.uSize.value = sizeBase * Math.sqrt(N / particleN); $('#sizeVal').textContent = (e.target.value / 10).toFixed(1); });
 $('#sens').addEventListener('input', e => { SENS.value = +e.target.value; $('#sensVal').textContent = e.target.value; });
-document.querySelectorAll('.chip').forEach(c => c.onclick = () => setModel(c.dataset.model));
 const ORDER = ['heart', 'rose', 'saturn', 'fireworks', 'earth', 'shanshui', 'epiphyllum', 'accretion'];
-addEventListener('keydown', e => { const i = +e.key - 1; if (!e.metaKey && !e.ctrlKey && !e.altKey && i >= 0 && i < ORDER.length) setModel(ORDER[i]); });
+document.querySelectorAll('.chip').forEach(control => {
+  const id = control.dataset.model;
+  control.onclick = () => setModel(id);
+  control.setAttribute('aria-keyshortcuts',String(ORDER.indexOf(id) + 1));
+});
+addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey ||
+      ['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName) || e.target?.isContentEditable) return;
+  const i = +e.key - 1;
+  if (i >= 0 && i < ORDER.length) setModel(ORDER[i]);
+});
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const hint = matchMedia('(pointer:coarse)').matches ? '单指旋转　·　双指缩放　·　双击复位' : '拖拽旋转　·　滚轮缩放　·　双击复位';
@@ -1076,12 +1213,19 @@ document.querySelectorAll('.chip').forEach(thumbnail);
 /* ---------- 全屏 ---------- */
 const fsIcon = $('#fsIcon'), fullscreenButton = $('#btnFull');
 fullscreenButton.hidden = !document.documentElement.requestFullscreen || document.fullscreenEnabled === false;
-fullscreenButton.onclick = () => {
-  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
-  else document.exitFullscreen?.();
+fullscreenButton.onclick = async () => {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.();
+    else await document.exitFullscreen?.();
+  } catch (_) { toast('当前窗口无法切换全屏，可以继续拖动。'); }
 };
 document.addEventListener('fullscreenchange', () => {
-  fsIcon.innerHTML = document.fullscreenElement
+  const on = Boolean(document.fullscreenElement);
+  const label = on ? '退出全屏' : '全屏';
+  fullscreenButton.setAttribute('aria-pressed',String(on));
+  fullscreenButton.setAttribute('aria-label',label);
+  fullscreenButton.title = label;
+  fsIcon.innerHTML = on
     ? '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'
     : '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
 });
@@ -1599,6 +1743,7 @@ const entryModel = new URLSearchParams(location.search).get('scene');
 setModel(ORDER.includes(entryModel) ? entryModel : 'heart');
 animate();
 $('#loader').classList.add('hide');
+$('#loader').setAttribute('aria-hidden','true');
 setStatus(hint, false);
 </script>
 </body>
