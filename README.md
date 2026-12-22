@@ -30,11 +30,24 @@ python3 -m http.server 8000
 
 ## 手势识别说明
 
-- 手指伸直判断基于"指尖到指根 / 第二关节到指根"的距离比，与手的朝向无关
+- 手指伸直判断基于第二关节处的伸直程度与指尖到手腕的距离，与手的朝向无关，并用真实手部图片验证过
 - 关键点做指数平滑，手势切换带迟滞（需连续数帧一致），避免边界抖动
 - 面板中的"手势灵敏度"同时控制平滑强度、切换迟滞帧数与旋转增益
 
 ## 技术栈
 
 - [Three.js](https://threejs.org/) r160（importmap CDN）
-- [MediaPipe Hands](https://developers.google.com/mediapipe)（CDN，WASM 本地推理，无数据上传）
+- [MediaPipe Tasks Vision](https://developers.google.com/mediapipe/solutions/vision/hand_landmarker) HandLandmarker（WASM 本地推理，无数据上传；优先 GPU 加速，自动回退 CPU，再回退旧版 Hands）
+
+## 性能
+
+- 渲染端：45k 粒子只有一个 draw call，自定义着色器，核显笔记本（如 Intel UHD）可稳定 60fps
+- 识别端：MediaPipe 走 GPU delegate 时单帧约 10–20ms；无显卡加速时自动切换 CPU 推理
+- 自适应画质：渲染帧耗时持续 > 22ms 时自动逐级降低分辨率（2× → 1×）与粒子数（45k → 28k），恢复后自动升回；左下角预览旁实时显示单帧推理耗时
+- 鼠标拖拽旋转、缩放与手势控制共用同一套帧率无关的平滑逻辑，不随检测帧率变化产生卡顿
+
+## 运行环境
+
+- Chrome / Edge 90+（建议开启硬件加速：设置 → 系统 → "使用图形加速功能"）
+- 摄像头（内置或 USB 均可），光线充足、手距离镜头 30–60cm 识别最佳
+- 首次打开需联网下载 Three.js、MediaPipe WASM 与手势模型（约 15MB，之后走浏览器缓存）；模型文件同时托管在本仓库 `models/` 下作为备用源
