@@ -1,6 +1,6 @@
 # Particle Gestures · 粒子手势
 
-基于 **Three.js + MediaPipe Hands** 的实时手势交互 3D 粒子系统。单文件 `index.html`，无需构建，浏览器直接打开即可运行。
+基于 **Three.js + MediaPipe Tasks Vision** 的实时手势交互 3D 粒子系统。无需构建，用 HTTPS 或本地静态服务打开。
 
 > 灵感来源：#vibecoding 大赏 · codex 做的粒子手势交互
 
@@ -17,7 +17,7 @@
 
 ## 使用
 
-1. 打开 HTTPS 站点，或用下方的本地服务器从 `localhost` 访问；首次需联网加载 Three.js 与 MediaPipe。
+1. 打开 HTTPS 站点，或用下方的本地服务器从 `localhost` 访问；星系加载后即可直接拖动，不必先授权或下载手势识别。
 2. 点击「开启摄像头」，在浏览器提示中选择「允许」。摄像头只用于本机识别，不录音、不上传画面。也可以点「先用拖动」，不授权照样能旋转；之后从右上角「开启手势」进入。
 3. 只伸食指、其余手指自然收起，先稳住，再左右移动旋转、上下移动俯仰。想转得更多，就收起食指、把手移回中间，再伸出继续。食指朝镜头靠近可放大，远离可缩小。张开手掌控制粒子扩散，握拳聚合。
 4. 遇到权限拒绝，请在浏览器的本站权限设置中允许摄像头并重试；右上角「关闭手势」会释放摄像头。
@@ -37,8 +37,8 @@ python3 -m http.server 8000
 
 ## 技术栈
 
-- [Three.js](https://threejs.org/) r160（importmap CDN）
-- [MediaPipe Tasks Vision](https://developers.google.com/mediapipe/solutions/vision/hand_landmarker) HandLandmarker（WASM 本地推理，无数据上传；优先 GPU 加速，自动回退 CPU，再回退旧版 Hands）
+- [Three.js](https://threejs.org/) r160（版本固定，同站提供）
+- [MediaPipe Tasks Vision](https://developers.google.com/mediapipe/solutions/vision/hand_landmarker) HandLandmarker（WASM 本地推理，无数据上传；优先 GPU 加速，自动回退 CPU；不支持 SIMD 的浏览器使用兼容运行库）
 
 ## 性能
 
@@ -51,4 +51,7 @@ python3 -m http.server 8000
 
 - Chrome / Edge 90+（建议开启硬件加速：设置 → 系统 → "使用图形加速功能"）
 - 摄像头（内置或 USB 均可），光线充足、手距离镜头 30–60cm 识别最佳
-- 首次打开需联网下载 Three.js、MediaPipe WASM 与手势模型（约 15MB，之后走浏览器缓存）；模型文件同时托管在本仓库 `models/` 下作为备用源
+- 首页只加载同站提供的 Three.js；主动开启手势时，摄像头授权和模型／运行库下载并行进行。
+- 主源慢时会自动尝试镜像，仅接受校验通过的文件；识别启动最多等 22 秒（用户在浏览器授权弹窗里的操作时间另算）。识别不可用时仍可拖动。
+- Cloudflare 通过 `_headers` 长期缓存带版本的资源；更新应更换版本路径并更新完整性校验。新浏览器优先下载同站约 2.9 MB 的预压缩 WASM，旧浏览器仍可用未压缩版本。
+- 内置第三方依赖： [Three.js 0.160.0](https://www.npmjs.com/package/three/v/0.160.0) (MIT), [MediaPipe Tasks Vision 0.10.14](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/0.10.14) (Apache 2.0). 许可证随资源一并保留。

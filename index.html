@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>JZY Galaxy · 粒子星系</title>
+<link rel="modulepreload" href="./vendor/three-0.160.0/three.module.min.js">
 <style>
   :root{
     --fg:#e8ecf4; --muted:rgba(232,236,244,.62);
@@ -475,11 +476,8 @@ const PARTICLE_MODELS = (() => {
 if (typeof module !== 'undefined') module.exports = PARTICLE_MODELS;
 </script>
 
-<script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
-</script>
 <script type="module">
-import * as THREE from 'three';
+import * as THREE from './vendor/three-0.160.0/three.module.min.js';
 
 const N = 45000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -762,13 +760,36 @@ function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.c
 /* ---------- 摄像头 + MediaPipe HandLandmarker（GPU 加速，失败自动降级） ---------- */
 const video = $('#cam'), pv = $('#preview'), pvCtx = pv.getContext('2d');
 const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-const TV_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-const MODEL_URLS = [
-  './models/hand_landmarker.task',
-  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
+const TASKS_VERSION = '0.10.14';
+const TASKS_LOCAL = `./vendor/mediapipe-${TASKS_VERSION}`;
+const TASKS_CDN = [
+  `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VERSION}`,
+  `https://unpkg.com/@mediapipe/tasks-vision@${TASKS_VERSION}`
 ];
-let landmarker = null, legacyHands = null, engine = null; // engine: 'tasks' | 'legacy'
-let camOn = false, stream = null, lastVideoTime = -1, legacyBusy = false, detectTs = 0;
+// 各备用源必须提供相同版本、相同内容；只执行通过完整性校验的资源。
+const TASKS_INTEGRITY = {
+  'vision_bundle.mjs': '538oH5YZFQ2TcCPDVbrhcOkSDjueQ/HiOip77gcZdmk=',
+  'wasm/vision_wasm_internal.js': 'lEDPDMDOohgA4xWB7DKu7cxfv530UJeWu8fT+Z5Sq5w=',
+  'wasm/vision_wasm_internal.wasm': '+CqObAXgikTMn55+xfhFk1vLsbFQDr6ML0gS+04pF9w=',
+  'wasm/vision_wasm_nosimd_internal.js': 'q+m2++r4b8tTpe3OOSbILMsGGeGP7U2dnOVh7n9V4FQ=',
+  'wasm/vision_wasm_nosimd_internal.wasm': 'OLYf6rL9eTTgXL6faLqjCJeKXjt/hcGRO7iuibjvi5c='
+};
+const MODEL_URLS = [
+  './models/hand_landmarker-v1.task',
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+  'https://cdn.jsdelivr.net/gh/derekFixBug/particle-gestures@159173b2903c65ebad640ab96306d63b5da845c4/models/hand_landmarker.task'
+];
+const PACKED_WASM_INTEGRITY = {
+  'wasm/vision_wasm_internal.wasm': '4nqoUKhAZPc12vWjYN9LrSkmom/NYd93SDAmBshwNIM=',
+  'wasm/vision_wasm_nosimd_internal.wasm': 'AwyFoY7YOLskjX0FewBPdUAH3Vjy0M6c5ZOFswZ9MeI='
+};
+const MODEL_INTEGRITY = '+8KjAIDDxVcJO13fwzRpgTLrNBBEzO4yLM+LzzYHzeE=';
+const HAND_START_TIMEOUT = 22000;
+let runtime = null, landmarker = null, loadJob = null;
+// The MediaPipe loader uses a global ModuleFactory; never have two initializers
+// contend for it if the user cancels and retries during WASM initialization.
+let initializeTail = Promise.resolve();
+let camOn = false, stream = null, lastVideoTime = -1, detectTs = 0;
 const perf = { detectMs: 0, delegate: '-', fps: 0, frames: 0 };
 
 function drawPreview(lm) {
@@ -788,31 +809,122 @@ function updatePerfLabel() {
   el.textContent = `手势预览 · ${perf.detectMs.toFixed(0)}ms · ${perf.delegate}`;
 }
 
-async function loadScript(src) {
-  await new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('load ' + src)); document.head.appendChild(s); });
+// Abort the response body too, not just the response headers. Start a mirror
+// only if the preferred path hasn't finished; drop slower copies on success.
+function waitOrAbort(promise, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
 }
-async function createLandmarker(delegates = ['GPU', 'CPU']) {
-  if (landmarker) return landmarker;
-  const { HandLandmarker, FilesetResolver } = await import(`${TV_CDN}/vision_bundle.min.mjs`);
-  const vision = await FilesetResolver.forVisionTasks(`${TV_CDN}/wasm`);
-  let model = null;
-  for (const u of MODEL_URLS) { try { const r = await fetch(u); if (!r.ok) throw new Error(r.status); model = await r.arrayBuffer(); break; } catch (e) { console.warn('[hand] model url failed', u, e); } }
-  if (!model) throw new Error('hand model download failed');
-  for (const delegate of delegates) {
-    try {
-      landmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetBuffer: new Uint8Array(model), delegate },
-        runningMode: 'VIDEO', numHands: 1,
-        minHandDetectionConfidence: 0.4, minHandPresenceConfidence: 0.4, minTrackingConfidence: 0.4
+async function fetchFirst(sources, signal) {
+  const group = new AbortController();
+  const abort = () => group.abort(signal.reason);
+  if (signal.aborted) abort();
+  else signal.addEventListener('abort', abort, { once: true });
+  const timers = [];
+  try {
+    return await Promise.any(sources.map(async ({ url, integrity, unpack }, i) => {
+      if (i) await waitOrAbort(new Promise(resolve => {
+        timers.push(setTimeout(resolve, i === 1 ? 1500 : 4200));
+      }), group.signal);
+      const response = await fetch(url, {
+        integrity: `sha256-${integrity}`, credentials: 'omit', signal: group.signal
       });
-      perf.delegate = delegate;
-      return landmarker;
-    } catch (e) { console.warn('[hand] delegate failed', delegate, e); }
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
+      if (unpack) {
+        return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      }
+      return response.arrayBuffer();
+    }));
+  } finally {
+    timers.forEach(clearTimeout);
+    signal.removeEventListener('abort', abort);
+    group.abort();
   }
-  throw new Error('HandLandmarker init failed');
+}
+function fetchTasks(path, signal) {
+  const pinned = TASKS_INTEGRITY[path];
+  const gzip = PACKED_WASM_INTEGRITY[path];
+  const primary = gzip && typeof DecompressionStream === 'function'
+    ? { url: `${TASKS_LOCAL}/${path}.gz`, integrity: gzip, unpack: true }
+    : { url: `${TASKS_LOCAL}/${path}`, integrity: pinned };
+  return fetchFirst([primary, ...TASKS_CDN.map(base => ({ url: `${base}/${path}`, integrity: pinned }))], signal);
+}
+async function readHandRuntime(signal) {
+  const moduleAndWasm = (async () => {
+    const js = await fetchTasks('vision_bundle.mjs', signal);
+    const url = URL.createObjectURL(new Blob([js], { type: 'text/javascript' }));
+    let api;
+    try { api = await import(url); } finally { URL.revokeObjectURL(url); }
+    const suffix = await api.FilesetResolver.isSimdSupported() ? 'internal' : 'nosimd_internal';
+    const prefix = `wasm/vision_wasm_${suffix}`;
+    const [loader, wasm] = await Promise.all([
+      fetchTasks(`${prefix}.js`, signal), fetchTasks(`${prefix}.wasm`, signal)
+    ]);
+    return { api, loader, wasm };
+  })();
+  const [units, model] = await Promise.all([
+    moduleAndWasm, fetchFirst(MODEL_URLS.map(url => ({ url, integrity: MODEL_INTEGRITY })), signal)
+  ]);
+  return { ...units, model: new Uint8Array(model) };
+}
+async function buildLandmarker(units, delegates, signal) {
+  const paths = {
+    wasmLoaderPath: URL.createObjectURL(new Blob([units.loader], { type: 'text/javascript' })),
+    wasmBinaryPath: URL.createObjectURL(new Blob([units.wasm], { type: 'application/wasm' }))
+  };
+  try {
+    for (const delegate of delegates) {
+      if (signal.aborted) throw signal.reason;
+      try {
+        const instance = await units.api.HandLandmarker.createFromOptions(paths, {
+          baseOptions: { modelAssetBuffer: units.model, delegate },
+          runningMode: 'VIDEO', numHands: 1,
+          minHandDetectionConfidence: 0.4, minHandPresenceConfidence: 0.4, minTrackingConfidence: 0.4
+        });
+        if (signal.aborted) { instance.close(); throw signal.reason; }
+        return { instance, delegate };
+      } catch (e) {
+        if (signal.aborted) throw signal.reason;
+        console.warn('[hand] delegate failed', delegate, e);
+      }
+    }
+    throw new Error('HandLandmarker init failed');
+  } finally {
+    Object.values(paths).forEach(url => URL.revokeObjectURL(url));
+  }
+}
+function ensureHandEngine(delegates = ['GPU', 'CPU']) {
+  if (landmarker) return Promise.resolve();
+  if (loadJob) return loadJob.promise;
+  const controller = new AbortController(), { signal } = controller;
+  const job = { controller };
+  const timer = setTimeout(() => controller.abort(new Error('手势资源加载超时')), HAND_START_TIMEOUT);
+  const prepare = async () => {
+    if (!runtime) {
+      const units = await readHandRuntime(signal);
+      if (signal.aborted) throw signal.reason;
+      runtime = units;
+    }
+    const initialize = initializeTail.then(() => buildLandmarker(runtime, delegates, signal));
+    initializeTail = initialize.catch(() => {});
+    const { instance, delegate } = await initialize;
+    if (signal.aborted) { instance.close(); throw signal.reason; }
+    landmarker = instance; perf.delegate = delegate;
+  };
+  job.promise = waitOrAbort(prepare(), signal).finally(() => {
+    clearTimeout(timer);
+    controller.abort();
+    if (loadJob === job) loadJob = null;
+  });
+  loadJob = job;
+  return job.promise;
 }
 
-let camSession = 0, starting = false, initPromise = null, detectFrame = 0;
+let camSession = 0, starting = false, detectFrame = 0;
 const guide = $('#camGuide'), action = $('#camAction'), camButton = $('#btnCam');
 function showGuide(title, detail, buttonLabel, busy = false) {
   toggleSettings(false);
@@ -837,20 +949,30 @@ async function startCam() {
   showGuide('允许使用摄像头', '请在浏览器的权限提示中选择「允许」。仅使用摄像头，不使用麦克风；也可以跳过，直接拖动。', '等待授权…', true);
   setStatus('等待摄像头权限…', false);
   let stage = 'permission';
-  try {
+  const acquire = async () => {
     const acquired = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
     if (session !== camSession) { acquired.getTracks().forEach(t => t.stop()); return; }
     stream = acquired;
     stage = 'video';
-    video.srcObject = stream; await video.play();
+    video.srcObject = stream;
+    const firstFrameDeadline = new AbortController();
+    const firstFrameTimer = setTimeout(() => firstFrameDeadline.abort(new Error('摄像头首帧超时')), 7000);
+    try { await waitOrAbort(video.play(), firstFrameDeadline.signal); }
+    finally { clearTimeout(firstFrameTimer); }
     if (session !== camSession) return;
     stage = 'model';
-    showGuide('正在准备手势识别', '模型就绪后，只伸出食指，在镜头前左右移动。', '正在加载…', true);
-    setStatus('正在加载手势模型…', false);
-    if (!initPromise) initPromise = prepareEngine().catch(e => { initPromise = null; throw e; });
-    const ready = await initPromise;
+    showGuide('摄像头已就绪', '正在加载手势识别，可以先拖动星系，不用等在这里。', '正在加载…', true);
+    setStatus('正在加载手势识别 · 可先拖动', false);
+  };
+  // Permission and asset requests overlap, but nothing starts on page load.
+  const capture = acquire();
+  const modelReady = ensureHandEngine().catch(error => {
+    throw new Error('手势识别未就绪', { cause: error });
+  });
+  try {
+    await Promise.all([capture, modelReady]);
     if (session !== camSession) return;
-    engine = ready; camOn = true;
+    camOn = true;
     camButton.querySelector('span').textContent = '关闭手势';
     camButton.setAttribute('aria-pressed', 'true'); camButton.classList.add('on');
     $('#previewWrap').classList.add('show');
@@ -863,75 +985,63 @@ async function startCam() {
   } catch (e) {
     if (session !== camSession) return;
     stopCam();
-    if (stage === 'model') showGuide('手势模型未加载', '请检查网络后重试。粒子仍可用鼠标或触屏拖动。', '重新加载');
+    if (e.message === '手势识别未就绪' || stage === 'model') {
+      console.warn('[hand] startup failed', e.cause || e);
+      showGuide('手势识别暂不可用', '识别资源加载超时或初始化失败。可以直接拖动，也可以稍后重试。', '重新加载');
+    }
     else if (e.name === 'NotAllowedError' || e.name === 'SecurityError') showGuide('未获得摄像头权限', '在浏览器的本站权限设置中允许摄像头，然后重试。如果仍不弹窗，可检查系统摄像头权限。', '重试授权');
     else if (e.name === 'NotFoundError') showGuide('未找到摄像头', '连接摄像头后可重试。不接摄像头也能拖动模型。', '重新检测');
     else showGuide('摄像头暂时不可用', '请检查设备连接，关闭可能占用摄像头的应用后重试。也可以直接拖动。', '重试');
   } finally { if (session === camSession) starting = false; }
 }
-async function prepareEngine() {
-  try { await createLandmarker(); return 'tasks'; }
-  catch (e) {
-    console.warn('[hand] tasks-vision unavailable, fallback to legacy', e);
-    await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js');
-    legacyHands = new Hands({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
-    legacyHands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.45, minTrackingConfidence: 0.4 });
-    legacyHands.onResults((res) => {
-      if (!camOn || engine !== 'legacy') return;
-      const lm = res.multiHandLandmarks?.[0]; drawPreview(lm);
-      if (lm) handleHand(lm); else releasePoint();
-    });
-    await legacyHands.initialize();
-    perf.delegate = 'CPU'; return 'legacy';
-  }
-}
 function stopCam() {
-  camSession++; starting = false; camOn = false; engine = null; lastVideoTime = -1;
+  camSession++; starting = false; camOn = false; lastVideoTime = -1;
+  loadJob?.controller.abort(); loadJob = null;
   cancelAnimationFrame(detectFrame); resetHand(); guide.hidden = true;
   stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null;
   camButton.querySelector('span').textContent = '开启手势';
   camButton.setAttribute('aria-pressed','false'); camButton.classList.remove('on');
   $('#previewWrap').classList.remove('show'); setStatus(hint, false);
 }
-let perfFrames = 0, perfT0 = 0;
+function switchHandToCPU() {
+  const session = camSession;
+  try { landmarker?.close(); } catch (_) {}
+  landmarker = null; perf.frames = 0; perf.detectMs = 0;
+  ensureHandEngine(['CPU']).then(() => {
+    if (session === camSession) toast('已切换为 CPU 手势推理');
+  }).catch(() => {
+    if (session !== camSession) return;
+    stopCam();
+    showGuide('手势识别暂不可用', '可以直接拖动星系，也可以重新开启手势。', '重试');
+  });
+}
+let perfFrames = 0;
 function detectLoop() {
   if (!camOn) return;
   detectFrame = requestAnimationFrame(detectLoop);
-  if (engine === 'legacy') {
-    if (!legacyBusy && video.readyState >= 2) {
-      legacyBusy = true;
-      const t0 = performance.now();
-      legacyHands.send({ image: video }).catch(e => console.warn(e)).finally(() => { legacyBusy = false; perf.detectMs += (performance.now() - t0 - perf.detectMs) * 0.1; });
-    }
-  } else if (engine === 'tasks') {
-    if (!landmarker || video.currentTime === lastVideoTime) return; // 只在摄像头出新帧时推理
-    lastVideoTime = video.currentTime;
-    const t0 = performance.now();
-    detectTs = Math.max(t0, detectTs + 1); // 时间戳必须严格递增
-    let res;
-    try { res = landmarker.detectForVideo(video, detectTs); }
-    catch (e) {
-      console.warn('[hand] detect failed', e);
-      if (perf.delegate === 'GPU') { // GPU 推理出错时切到 CPU 继续
-        try { landmarker.close(); } catch (_) {}
-        landmarker = null;
-        createLandmarker(['CPU']).then(() => { perf.delegate = 'CPU'; toast('GPU 手势推理不可用，已切换 CPU'); }).catch(() => stopCam());
-      }
-      return;
-    }
-    perf.detectMs += (performance.now() - t0 - perf.detectMs) * 0.1;
-    // GPU 推理持续很慢（多为软件渲染 / 无显卡加速）时改用 CPU 推理
-    if (perf.delegate === 'GPU' && ++perf.frames > 40 && perf.detectMs > 70) {
-      perf.frames = 0;
+  if (!landmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return; // 只在摄像头出新帧时推理
+  lastVideoTime = video.currentTime;
+  const t0 = performance.now();
+  detectTs = Math.max(t0, detectTs + 1);
+  let res;
+  try { res = landmarker.detectForVideo(video, detectTs); }
+  catch (e) {
+    console.warn('[hand] detect failed', e);
+    if (perf.delegate === 'GPU') switchHandToCPU();
+    else {
       try { landmarker.close(); } catch (_) {}
-      landmarker = null;
-      createLandmarker(['CPU']).then(() => { perf.delegate = 'CPU'; toast('已切换为 CPU 手势推理'); }).catch(() => {});
-      return;
+      landmarker = null; stopCam();
+      showGuide('手势识别暂不可用', '可以直接拖动星系，也可以重新开启手势。', '重试');
     }
-    const lm = res.landmarks && res.landmarks[0];
-    drawPreview(lm);
-    if (lm) handleHand(lm); else releasePoint();
+    return;
   }
+  perf.detectMs += (performance.now() - t0 - perf.detectMs) * 0.1;
+  if (perf.delegate === 'GPU' && ++perf.frames > 40 && perf.detectMs > 70) {
+    switchHandToCPU(); return;
+  }
+  const lm = res.landmarks?.[0];
+  drawPreview(lm);
+  if (lm) handleHand(lm); else releasePoint();
   if ((perfFrames++) % 30 === 0) updatePerfLabel();
 }
 camButton.onclick = () => (camOn || starting ? stopCam() : startCam());
