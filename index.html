@@ -844,9 +844,21 @@ const PACKED_ASSETS = {
   "wasm/vision_wasm_nosimd_internal.wasm": ["MQOHf0skAvmHkQfbL3aqruco4ZhZEpQBZlBv3c87wBk=", "g+mw7IWoI1/kAM4qHtWR6c5FUvHTrezTn+L+dF6Bews=", "qSYAAu/J5qxyKsmLZB3OU7OmVWofcAC3w5Ff90iQeJw=", "zzBNBCUhQF4cANg3pKpMeWjDk2vMdS8jyplr2+6KG/I="],
 };
 const MODEL_INTEGRITY = '+8KjAIDDxVcJO13fwzRpgTLrNBBEzO4yLM+LzzYHzeE=';
-// A separate delivery network for the exact same fingerprinted bytes.
-const PACK_MIRROR = 'https://fastly.jsdelivr.net/gh/derekFixBug/particle-gestures@5fed62f3935001526cab4483899e3bcd9992b585';
-const HAND_START_TIMEOUT = 30000;
+// All routes below serve the same fingerprinted bytes from one pinned commit.
+// Each route is its own connection: same-origin requests would otherwise share
+// a single HTTP/2 connection and one slow tunnel.
+const PACK_SHA = '5fed62f3935001526cab4483899e3bcd9992b585';
+const PACK_ROOTS = [
+  '',
+  `https://cdn.jsdelivr.net/gh/derekFixBug/particle-gestures@${PACK_SHA}`,
+  `https://fastly.jsdelivr.net/gh/derekFixBug/particle-gestures@${PACK_SHA}`,
+  `https://gcore.jsdelivr.net/gh/derekFixBug/particle-gestures@${PACK_SHA}`,
+  `https://raw.githubusercontent.com/derekFixBug/particle-gestures/${PACK_SHA}`
+];
+const HEAD_WAIT_MS = 8000, IDLE_WAIT_MS = 5000, PROBE_WAIT_MS = 4000;
+// Routes stall or disconnect instead of failing fast, so the start deadline is
+// generous; each chunk still switches routes on its own when it stops moving.
+const HAND_START_TIMEOUT = 120000;
 let runtime = null, landmarker = null, loadJob = null;
 // The MediaPipe loader uses a global ModuleFactory; never have two initializers
 // contend for it if the user cancels and retries during WASM initialization.
@@ -893,6 +905,7 @@ async function verifies(buffer, integrity) {
   const hash = await crypto.subtle.digest('SHA-256', buffer);
   return btoa(String.fromCharCode(...new Uint8Array(hash))) === integrity;
 }
+const inflight = new Map(); // one download per content hash, shared by every caller
 async function fetchPinned(url, integrity, signal) {
   const storage = await handAssetCache();
   const key = new URL(`./.gesture-cache/${encodeURIComponent(integrity)}`, location.href);
@@ -906,25 +919,103 @@ async function fetchPinned(url, integrity, signal) {
       }
     } catch (_) {}  // Restricted/private contexts keep HTTP cache and mirrors.
   }
-  const response = await fetch(url, {
-    integrity: `sha256-${integrity}`, credentials: 'omit', cache: 'force-cache', signal
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
-  const bytes = await response.arrayBuffer();
-  if (storage && await verifies(bytes, integrity)) {
-    // The cache key is content, not a particular CDN URL; incomplete or wrong
-    // responses never reach this write. Avoid delaying the first inference.
-    void storage.put(key, new Response(bytes)).catch(() => {});
+  let pending = inflight.get(integrity);
+  if (!pending) {
+    pending = download(url, integrity, key, storage).finally(() => inflight.delete(integrity));
+    inflight.set(integrity, pending);
   }
-  return bytes;
+  return waitOrAbort(pending, signal);
+}
+// A route that never answers, or stops delivering bytes, is abandoned so the
+// caller can move to the next one instead of waiting out a browser timeout.
+async function download(url, integrity, key, storage) {
+  const controller = new AbortController();
+  let idle;
+  const arrived = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => controller.abort(new Error('识别资源传输中断')), IDLE_WAIT_MS);
+  };
+  const headers = setTimeout(() => controller.abort(new Error('识别资源响应超时')), HEAD_WAIT_MS);
+  try {
+    // No `integrity` option here: Chrome then withholds the response until the
+    // whole body is verified, which hides a stalled body from the idle timer.
+    // The hash is checked below before anything is used or cached.
+    const response = await fetch(url, { credentials: 'omit', cache: 'force-cache', signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
+    const reader = response.body.getReader(), parts = [];
+    arrived();
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      parts.push(value); arrived();
+    }
+    const bytes = await new Blob(parts).arrayBuffer();
+    if (globalThis.crypto?.subtle && !await verifies(bytes, integrity)) throw new Error(`识别资源校验不通过: ${url}`);
+    if (storage && globalThis.crypto?.subtle) {
+      // The cache key is content, not a particular CDN URL; incomplete or wrong
+      // responses never reach this write. Avoid delaying the first inference.
+      void storage.put(key, new Response(bytes)).catch(() => {});
+    }
+    return bytes;
+  } finally {
+    clearTimeout(idle); clearTimeout(headers); controller.abort();
+  }
 }
 function source(url, integrity) {
   return signal => fetchPinned(url, integrity, signal);
 }
-// Static Workers do not support byte ranges. Separate versioned parts allow
-// browsers to download and cache large compressed assets in parallel.
+function packUrl(root, path) {
+  return root ? `${root}/${path.replace(/^\.\//, '')}` : path;
+}
+// Ask every route for its first bytes once per page and rank by how fast it
+// delivers them. Routes that stay silent, or only trickle, go last; the probe
+// also warms each connection.
+let packOrder = null;
+function rankPackRoots() {
+  if (!packOrder) packOrder = (async () => {
+    const probe = async root => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), PROBE_WAIT_MS);
+      const started = performance.now();
+      let received = 0;
+      try {
+        const response = await fetch(packUrl(root, `${MODEL_URLS[0]}.gz.part0`), {
+          credentials: 'omit', cache: 'no-store', signal: controller.signal
+        });
+        const reader = response.body.getReader();
+        const budget = new Promise(resolve => setTimeout(() => resolve({ timedOut: true }), 700));
+        // Every route is measured over the same window, so the comparison is
+        // not decided by which request happened to be scheduled first.
+        while (response.ok && received < 262144) {
+          const step = await Promise.race([reader.read(), budget]);
+          if (step.timedOut || step.done) break;
+          received += step.value.length;
+        }
+        void reader.cancel().catch(() => {});
+      } catch (_) {}
+      finally { clearTimeout(timer); }
+      const elapsed = performance.now() - started;
+      return { root, speed: received >= 8192 ? received / elapsed : 0 };
+    };
+    const ranked = await Promise.all(PACK_ROOTS.map(probe));
+    // A route far slower than the best one would only hold back the parts it
+    // starts, so it is left out unless nothing else answered.
+    const best = Math.max(...ranked.map(r => r.speed));
+    const live = ranked.filter(r => r.speed > 0 && r.speed >= best / 8).sort((a, b) => b.speed - a.speed).map(r => r.root);
+    return live.length ? live : PACK_ROOTS.slice();
+  })();
+  return packOrder;
+}
+const packProgress = { done: 0, total: 0 };
+function showPackProgress() {
+  if (!starting || guide.hidden || !packProgress.total) return;
+  action.textContent = packProgress.done < packProgress.total
+    ? `正在下载 ${(packProgress.done / packProgress.total * 100).toFixed(0)}%`
+    : '正在初始化…';
+}
+// Static Workers do not support byte ranges. Separate versioned parts let the
+// browser fetch one asset over several routes at once.
 function packedSource(url, hashes) {
-  const mirror = `${PACK_MIRROR}/${url.replace(/^\.\//, '')}`;
   return async signal => {
     const controller = new AbortController();
     const abort = () => controller.abort(signal.reason);
@@ -932,19 +1023,22 @@ function packedSource(url, hashes) {
     else signal.addEventListener('abort', abort, { once: true });
     let next = 0;
     const chunks = new Array(hashes.length);
-    const worker = async () => {
-      while (next < hashes.length && !controller.signal.aborted) {
-        const i = next++;
-        // Alternate routes and retry only the stalled part. Keep a small pool
-        // so a slow connection isn't starved by too many competing requests.
-        const roots = i % 2 ? [url, mirror] : [mirror, url];
-        chunks[i] = await fetchFirst(roots.map(base =>
-          source(`${base}.gz.part${i}`, hashes[i])
-        ), controller.signal, [1700]);
-      }
-    };
+    packProgress.total += hashes.length; showPackProgress();
     try {
-      await Promise.all(Array.from({length: Math.min(4, hashes.length)}, worker));
+      const order = await waitOrAbort(rankPackRoots(), controller.signal);
+      const worker = async () => {
+        while (next < hashes.length && !controller.signal.aborted) {
+          const i = next++;
+          // Each part starts on a different route so connections spread across
+          // routes; a part that stalls or fails retries on the next one.
+          const routes = order.map((_, k) => order[(i + k) % order.length]);
+          chunks[i] = await tryInOrder(routes.map(root =>
+            source(packUrl(root, `${url}.gz.part${i}`), hashes[i])
+          ), controller.signal);
+          packProgress.done++; showPackProgress();
+        }
+      };
+      await Promise.all(Array.from({length: Math.min(6, hashes.length)}, worker));
       if (signal.aborted) throw signal.reason;
       return new Response(new Blob(chunks).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     } finally {
@@ -979,23 +1073,32 @@ async function fetchFirst(sources, signal, hedges = [1500, 4200]) {
     group.abort();
   }
 }
+async function tryInOrder(sources, signal) {
+  let lastError;
+  for (const read of sources) {
+    if (signal.aborted) throw signal.reason;
+    try { return await read(signal); }
+    catch (error) { lastError = error; }
+  }
+  throw lastError;
+}
 function fetchTasks(path, signal) {
   const pinned = TASKS_INTEGRITY[path], pack = PACKED_ASSETS[path];
   const local = `${TASKS_LOCAL}/${path}`;
-  const preferPack = pack && typeof DecompressionStream === 'function';
   const mirrors = TASKS_CDN.map(base => source(`${base}/${path}`, pinned));
-  if (preferPack) {
-    // The npm CDN already serves compressed WASM; start it immediately and
-    // use part-level failover instead of betting on one long CDN stream.
-    return fetchFirst([mirrors[0], packedSource(local, pack), mirrors[1]], signal, [900, 9600]);
+  if (pack && typeof DecompressionStream === 'function') {
+    // Parts arrive over several routes at once; whole-file mirrors are only a
+    // fallback, so a slow link never downloads the same WASM twice.
+    return tryInOrder([packedSource(local, pack), ...mirrors], signal);
   }
   return fetchFirst([source(local, pinned), ...mirrors], signal);
 }
 function fetchHandModel(signal) {
-  const usePack = typeof DecompressionStream === 'function';
   const options = MODEL_URLS.map(url => source(url, MODEL_INTEGRITY));
-  if (usePack) options[0] = packedSource(MODEL_URLS[0], PACKED_ASSETS.model);
-  return fetchFirst(options, signal, usePack ? [5300, 12300] : undefined);
+  if (typeof DecompressionStream === 'function') {
+    options.unshift(packedSource(MODEL_URLS[0], PACKED_ASSETS.model));
+  }
+  return tryInOrder(options, signal);
 }
 async function readHandRuntime(signal) {
   const moduleAndWasm = (async () => {
@@ -1046,6 +1149,7 @@ function ensureHandEngine(delegates = ['GPU', 'CPU']) {
   if (loadJob) return loadJob.promise;
   const controller = new AbortController(), { signal } = controller;
   const job = { controller };
+  packProgress.done = packProgress.total = 0;
   const timer = setTimeout(() => controller.abort(new Error('手势资源加载超时')), HAND_START_TIMEOUT);
   const prepare = async () => {
     if (!runtime) {
